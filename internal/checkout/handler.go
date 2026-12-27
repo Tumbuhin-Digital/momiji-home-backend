@@ -49,6 +49,7 @@ func (h *Handler) SetupRoutes(router fiber.Router) {
 	checkout.Post("/summary", h.GetCheckoutSummary)
 	checkout.Post("/", h.InitiateCheckout)
 	checkout.Post("/release", h.ReleaseCheckout)
+	checkout.Post("/refresh-cart", h.RefreshCart)
 	checkout.Get("/confirm", h.GetCheckoutConfirm)
 
 	// Admin manual order (registered here to avoid order↔checkout import cycle)
@@ -109,6 +110,23 @@ func (h *Handler) GetShippingRates(c *fiber.Ctx) error {
 		}
 	}
 	return response.Success(c, fiber.StatusOK, "Shipping rates retrieved", rates)
+}
+
+// RefreshCart godoc
+// @Summary Match the cart's ship-ready and pre-order split to current stock
+// @Tags Checkout
+// @Produce json
+// @Security BearerAuth
+// @Security SessionAuth
+// @Success 200 {object} response.Envelope{data=map[string]interface{}}
+// @Router /checkout/refresh-cart [post]
+func (h *Handler) RefreshCart(c *fiber.Ctx) error {
+	uid, sid := h.extractIdentity(c)
+	change, err := h.checkoutService.RefreshCart(c.Context(), uid, sid)
+	if err != nil {
+		return response.Error(c, err)
+	}
+	return response.Success(c, fiber.StatusOK, "Cart refreshed", fiber.Map{"change": change})
 }
 
 // GetCheckoutSummary godoc

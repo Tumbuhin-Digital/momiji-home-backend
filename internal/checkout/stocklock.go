@@ -35,6 +35,16 @@ type stockLockService struct {
 	store          StockLockStore
 	productService variantInventoryLookup
 	shopifyCli     shopify.Client
+	inventory      InventoryReader // what may be sold; Shopify's total unless set
+}
+
+// InventoryReader reads how many units of each variant may be sold as ship ready.
+type InventoryReader interface {
+	GetVariantsInventory(ctx context.Context, variantIDs []string) (map[string]int, error)
+}
+
+func (s *stockLockService) SetInventoryReader(reader InventoryReader) {
+	s.inventory = reader
 }
 
 func NewStockLockService(store StockLockStore, productService product.ProductService, shopifyCli shopify.Client) StockLockService {
@@ -63,7 +73,11 @@ func (s *stockLockService) AcquireLocks(
 		variantIDs = append(variantIDs, req.ShopifyVariantID)
 	}
 
-	realTimeInv, err := s.shopifyCli.GetVariantsInventory(ctx, variantIDs)
+	var reader InventoryReader = s.shopifyCli
+	if s.inventory != nil {
+		reader = s.inventory
+	}
+	realTimeInv, err := reader.GetVariantsInventory(ctx, variantIDs)
 	if err != nil {
 		return time.Time{}, fmt.Errorf("failed to check real-time shopify inventory: %w", err)
 	}

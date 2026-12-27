@@ -65,6 +65,8 @@ type service struct {
 	orderEditor  shopify.OrderEditor
 	orderEditCfg OrderEditBalanceConfig
 
+	stockRefresher StockRefresher // nil when statuses are only set by hand
+
 	// Reads orders back from Shopify for the admin order sync; nil = sync unavailable.
 	orderReader shopify.OrderReader
 }
@@ -922,6 +924,8 @@ func (s *service) CancelOrder(ctx context.Context, userID, orderID, fulfillmentT
 	}
 	if fulfillmentType == "pre_order" {
 		s.releaseInventoryPoliciesForOrder(ctx, orderID)
+		// The units are free again. Deferred so it sees the final order status too.
+		defer s.refreshStock(ctx, o.Items)
 	}
 
 	// Check if ALL items are cancelled, if so, cancel the whole order

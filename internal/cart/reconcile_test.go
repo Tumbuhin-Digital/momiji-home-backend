@@ -188,3 +188,37 @@ func TestReconcileShipReadyAgainstInventory_NoChangeWhenStockSufficient(t *testi
 		t.Fatalf("expected no upserts, got %d", len(store.upserts))
 	}
 }
+
+func TestReconcileWithFreeStock_MovesPreOrderThatIsInStockNow(t *testing.T) {
+	t.Parallel()
+
+	variant := func(tracked bool) *product.VariantDTO {
+		return &product.VariantDTO{ID: "v1", Title: "Stool", WSPrice: "100.00", FulfillmentType: product.FulfillmentTypePreOrder, InventoryTracked: tracked}
+	}
+	run := func(tracked bool, free int) (*reconcileCartStore, *ReconcileShipReadyResult) {
+		store := &reconcileCartStore{cart: &Cart{ID: "cart-1", Items: []CartItemModel{
+			{ShopifyVariantID: "v1", FulfillmentType: "pre_order", Quantity: 5},
+		}}}
+		svc := &service{store: store, productService: &reconcileProductStub{variants: map[string]*product.VariantDTO{"v1": variant(tracked)}}}
+		session := "sess"
+		result, err := svc.ReconcileWithFreeStock(context.Background(), nil, &session, map[string]int{"v1": free})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		return store, result
+	}
+
+	store, result := run(true, 3)
+	if store.lastShip != 3 || store.lastPre != 2 {
+		t.Fatalf("expected ship=3 pre=2, got ship=%d pre=%d", store.lastShip, store.lastPre)
+	}
+	if !result.Changed || result.Variants[0].MovedToShipReady != 3 || result.Variants[0].MovedToPreorder != 0 {
+		t.Fatalf("the customer must be told, got %+v", result)
+	}
+	if store, result := run(true, 0); result.Changed || len(store.upserts) != 0 {
+		t.Fatal("no free stock: nothing changes")
+	}
+	if _, result := run(false, 3); result.Changed {
+		t.Fatal("an untracked product keeps the status an admin chose")
+	}
+}

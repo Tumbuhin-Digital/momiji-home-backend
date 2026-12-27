@@ -34,6 +34,7 @@ type Service interface {
 }
 
 type service struct {
+	onLocationChange func()
 	store              Store
 	locations          shopify.LocationLister
 	envFallback        config.ShipStationConfig
@@ -57,6 +58,11 @@ func NewService(store Store, locations shopify.LocationLister, envFallback confi
 		byCode:           make(map[string]Warehouse),
 		ttl:              defaultCacheTTL,
 	}
+}
+
+// SetOnLocationChange registers what to do after a warehouse is connected to another location.
+func (s *service) SetOnLocationChange(fn func()) {
+	s.onLocationChange = fn
 }
 
 // ResolveOrigin picks the ship-from warehouse of a cart segment. Ship-ready items always use
@@ -162,6 +168,10 @@ func (s *service) Update(ctx context.Context, code string, req UpdateWarehouseRe
 
 	if err := s.refreshFromDB(ctx); err != nil {
 		return nil, apierror.ErrInternal
+	}
+
+	if req.ShopifyLocationID != nil && s.onLocationChange != nil {
+		s.onLocationChange()
 	}
 
 	dto := toDTO(*updated)

@@ -34,7 +34,16 @@ type ProductService interface {
 	SyncInventoryQuantities(ctx context.Context, quantities map[string]int) error
 }
 
+// StockKeeper sets status and free stock of tracked variants from Shopify stock and pre-orders.
+type StockKeeper interface {
+	// Active is false while statuses are set by hand.
+	Active(ctx context.Context) bool
+	Refresh(ctx context.Context, variantIDs []string) error
+	RefreshAll(ctx context.Context) error
+}
+
 type service struct {
+	stock             StockKeeper
 	store             Store
 	client            shopify.Client
 	customTextService preordercustomtext.Service
@@ -42,6 +51,14 @@ type service struct {
 
 func NewProductService(store Store, client shopify.Client, customTextService preordercustomtext.Service) ProductService {
 	return &service{store: store, client: client, customTextService: customTextService}
+}
+
+func (s *service) SetStockKeeper(stock StockKeeper) {
+	s.stock = stock
+}
+
+func (s *service) statusFollowsStock(ctx context.Context) bool {
+	return s.stock != nil && s.stock.Active(ctx)
 }
 
 func (s *service) GetVariantByID(ctx context.Context, variantID string) (*VariantDTO, error) {
@@ -249,6 +266,7 @@ func mapVariantBatchSummaryDTO(summary *VariantBatchSummary) *VariantBatchSummar
 const shopifySyncPageCap = 50
 
 func (s *service) SyncFromShopify(ctx context.Context) error {
+	followsStock := s.statusFollowsStock(ctx)
 	shopifyProductIDs := make(map[string]struct{})
 
 	query := `
@@ -422,7 +440,15 @@ func (s *service) SyncFromShopify(ctx context.Context) error {
 					inventoryTracked = existing.InventoryTracked
 				}
 
-				if inventoryTracked && vNode.InventoryQuantity <= 0 && fulfillmentType == "ship_ready" {
+				quantity := vNode.InventoryQuantity
+				if inventoryTracked && followsStock {
+					// Shopify's total includes units that pre-orders wait for. Keep what is
+					// stored until the refresh below has calculated the free units.
+					quantity, fulfillmentType = 0, "pre_order"
+					if existing != nil {
+						quantity, fulfillmentType = existing.InventoryQuantity, existing.FulfillmentType
+					}
+				} else if inventoryTracked && vNode.InventoryQuantity <= 0 && fulfillmentType == "ship_ready" {
 					fulfillmentType = "pre_order"
 					if existing != nil {
 						s.store.UpdateVariantFulfillmentType(ctx, vNode.ID, "pre_order")
@@ -436,7 +462,7 @@ func (s *service) SyncFromShopify(ctx context.Context) error {
 					SKU:                    vNode.Sku,
 					Price:                  price,
 					ImageSrc:               vNode.Image.Url,
-					InventoryQuantity:      vNode.InventoryQuantity,
+					InventoryQuantity:      quantity,
 					ShopifyInventoryItemID: vNode.InventoryItem.ID,
 					FulfillmentType:        fulfillmentType,
 					InventoryTracked:       inventoryTracked,
@@ -482,6 +508,11 @@ func (s *service) SyncFromShopify(ctx context.Context) error {
 			slog.String("shopify_product_id", localID))
 	}
 
+	if s.stock != nil {
+		if err := s.stock.RefreshAll(ctx); err != nil {
+			slog.WarnContext(ctx, "stock levels not refreshed after product sync", slog.Any("error", err))
+		}
+	}
 	return nil
 }
 
@@ -521,6 +552,24 @@ func (s *service) GetVariantsByProductID(ctx context.Context, productID string) 
 }
 
 func (s *service) UpdateProductStatus(ctx context.Context, productID string, fulfillmentType string) (*ProductDTO, error) {
+	if s.statusFollowsStock(ctx) {
+		variants, err := s.store.GetVariantsByProductID(ctx, productID)
+		if err != nil {
+			return nil, apierror.ErrInternal
+		}
+		tracked := false
+		for _, v := range variants {
+			tracked = tracked || v.InventoryTracked
+		}
+		if tracked {
+			for i := range variants {
+				if err := s.setStatusFollowingStock(ctx, &variants[i], fulfillmentType); err != nil {
+					return nil, err
+				}
+			}
+			return s.GetProductByID(ctx, productID)
+		}
+	}
 	if fulfillmentType != "ship_ready" && fulfillmentType != "pre_order" && fulfillmentType != "inactive" {
 		return nil, apierror.New(400, "validation_error", "fulfillment_type must be ship_ready, pre_order, or inactive")
 	}
@@ -543,7 +592,51 @@ func (s *service) UpdateProductStatus(ctx context.Context, productID string, ful
 	return s.GetProductByID(ctx, productID)
 }
 
+// setStatusFollowingStock switches a variant between inactive and automatic. An untracked
+// variant has no stock to follow, so automatic only takes it out of inactive.
+func (s *service) setStatusFollowingStock(ctx context.Context, variant *ProductVariant, status string) error {
+	switch status {
+	case string(FulfillmentTypeInactive):
+		if err := s.store.UpdateVariantFulfillmentType(ctx, variant.ShopifyVariantID, status); err != nil {
+			return apierror.ErrInternal
+		}
+		return nil
+	case StatusAutomatic:
+		if variant.FulfillmentType == string(FulfillmentTypeInactive) {
+			// Pre-order until the stock is known, so nothing is promised that is not there.
+			if err := s.store.UpdateVariantFulfillmentType(ctx, variant.ShopifyVariantID, string(FulfillmentTypePreOrder)); err != nil {
+				return apierror.ErrInternal
+			}
+		}
+		if !variant.InventoryTracked {
+			return nil
+		}
+		if err := s.stock.Refresh(ctx, []string{variant.ShopifyVariantID}); err != nil {
+			slog.WarnContext(ctx, "automatic status set but stock not refreshed yet",
+				slog.String("variant_id", variant.ShopifyVariantID), slog.Any("error", err))
+		}
+		return nil
+	default:
+		return apierror.New(400, "status_is_automatic", "The status of this product follows its stock. Choose automatic or inactive.")
+	}
+}
+
 func (s *service) UpdateVariantStatus(ctx context.Context, variantID string, fulfillmentType string) (*VariantDTO, error) {
+	if s.statusFollowsStock(ctx) {
+		variant, err := s.store.GetVariantByShopifyID(ctx, variantID)
+		if err != nil {
+			return nil, apierror.ErrInternal
+		}
+		if variant == nil {
+			return nil, apierror.ErrNotFound
+		}
+		if variant.InventoryTracked {
+			if err := s.setStatusFollowingStock(ctx, variant, fulfillmentType); err != nil {
+				return nil, err
+			}
+			return s.GetVariantByID(ctx, variantID)
+		}
+	}
 	if fulfillmentType != "ship_ready" && fulfillmentType != "pre_order" && fulfillmentType != "inactive" {
 		return nil, apierror.New(400, "validation_error", "fulfillment_type must be ship_ready, pre_order, or inactive")
 	}
@@ -684,6 +777,16 @@ func (s *service) ValidateVariantActive(ctx context.Context, variantID string) e
 // (same rule as the inventory webhook).
 func (s *service) SyncInventoryQuantities(ctx context.Context, quantities map[string]int) error {
 	if len(quantities) == 0 {
+		return nil
+	}
+	if s.statusFollowsStock(ctx) {
+		ids := make([]string, 0, len(quantities))
+		for id := range quantities {
+			ids = append(ids, id)
+		}
+		if err := s.stock.Refresh(ctx, ids); err != nil {
+			return apierror.ErrInternal
+		}
 		return nil
 	}
 	for variantID, qty := range quantities {

@@ -31,6 +31,8 @@ type PreorderConfig struct {
 	// (draft_order, default) or as an edit of the deposit order (order_edit). The Shopify
 	// location used for each group is set per warehouse in Settings.
 	BalanceMethod string
+	// AutoShipReady makes variant statuses follow stock: off, dry_run or on.
+	AutoShipReady string
 }
 
 type AppConfig struct {
@@ -195,7 +197,32 @@ func Load() (*Config, error) {
 			cfg.Preorder.BalanceMethod, PreorderBalanceDraftOrder, PreorderBalanceOrderEdit)
 	}
 
+	mode, err := parseAutoShipReady(os.Getenv("AUTO_SHIP_READY"), cfg.Preorder.BalanceMethod)
+	if err != nil {
+		return nil, err
+	}
+	cfg.Preorder.AutoShipReady = mode
+
 	return cfg, nil
+}
+
+// parseAutoShipReady reads whether variant statuses follow stock. "on" needs order_edit balances:
+// a balance billed by a separate invoice never deducts Shopify stock, so units already shipped
+// would be offered for sale again.
+func parseAutoShipReady(value, balanceMethod string) (string, error) {
+	switch mode := strings.TrimSpace(strings.ToLower(value)); mode {
+	case "", "off":
+		return "off", nil
+	case "dry_run":
+		return mode, nil
+	case "on":
+		if balanceMethod != PreorderBalanceOrderEdit {
+			return "", fmt.Errorf("AUTO_SHIP_READY=on requires PREORDER_BALANCE_METHOD=%s", PreorderBalanceOrderEdit)
+		}
+		return mode, nil
+	default:
+		return "", fmt.Errorf("invalid AUTO_SHIP_READY %q (use off, dry_run or on)", value)
+	}
 }
 
 func loadYAML(filename string, envNode string, target interface{}) error {

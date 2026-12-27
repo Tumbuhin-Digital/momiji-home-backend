@@ -32,6 +32,7 @@ type CheckoutService interface {
 	ReleaseCheckout(ctx context.Context, userID, sessionID *string, checkoutReference *string) error
 	ValidateAddress(ctx context.Context, req ValidateAddressRequest) map[string]string
 	GetShippingRates(ctx context.Context, userID, sessionID *string, req ShippingRatesRequest) ([]ShippingRateDTO, error)
+	RefreshCart(ctx context.Context, userID, sessionID *string) (*cart.ShipReadyInventoryDepletionEvent, error)
 }
 
 type service struct {
@@ -48,6 +49,7 @@ type service struct {
 	batchService      BatchPreviewer
 	batchLockService  preorderbatch.BatchLockService
 	locationStock     shopify.LocationStockReader
+	freeStock         FreeStock
 }
 
 type BatchPreviewer interface {
@@ -103,7 +105,11 @@ func (s *service) InitiateCheckout(ctx context.Context, userID, sessionID *strin
 
 	// Pre-lock inventory reconcile only when ship-ready stock will actually be reserved.
 	if !req.ShipTogether {
-		if depleted, err := s.reconcileShipReadyInventory(ctx, userID, sessionID, cartRes.ShipReady); err != nil {
+		toCheck := cartRes.ShipReady
+		if s.statusFollowsStock(ctx) {
+			toCheck = append(append([]cart.CartItem{}, cartRes.ShipReady...), cartRes.PreOrder...)
+		}
+		if depleted, err := s.reconcileShipReadyInventory(ctx, userID, sessionID, toCheck); err != nil {
 			return nil, err
 		} else if depleted != nil {
 			return nil, shipReadyInventoryDepletedError(depleted)

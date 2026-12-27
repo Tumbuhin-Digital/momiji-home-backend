@@ -48,7 +48,25 @@ type ShipReadyPlacer interface {
 	PlaceShipReadyItems(ctx context.Context, orderID string) error
 }
 
+// StockKeeper sets status and free stock of tracked variants from Shopify stock and pre-orders.
+type StockKeeper interface {
+	Active(ctx context.Context) bool
+	Refresh(ctx context.Context, variantIDs []string) error
+	RefreshVariants(ctx context.Context, variantIDs []string)
+}
+
+func (s *service) SetStockKeeper(stock StockKeeper) {
+	s.stock = stock
+}
+
+func (s *service) refreshStock(ctx context.Context, o *order.Order) {
+	if s.stock != nil && o != nil {
+		s.stock.RefreshVariants(ctx, order.VariantIDs(o.Items))
+	}
+}
+
 type service struct {
+	stock            StockKeeper
 	orderStore       order.Store
 	authStore        auth.AuthStore
 	productStore     product.Store
@@ -382,6 +400,9 @@ func (s *service) finalizePaidCheckoutOrder(ctx context.Context, o *order.Order,
 			}
 		}
 	}
+
+	// The deposit is paid: these units are no longer free to sell as ship ready.
+	s.refreshStock(ctx, o)
 
 	// Shopify automatically sends order confirmations, so we skip sending our own here.
 
@@ -795,6 +816,16 @@ func (s *service) HandleInventoryUpdate(ctx context.Context, payload ShopifyInve
 			slog.WarnContext(ctx, "inventory webhook: variant not found by inventory item id")
 			return nil // don't fail webhook
 		}
+	}
+
+	if s.stock != nil {
+		if s.stock.Active(ctx) && variant.InventoryTracked {
+			if err := s.stock.Refresh(ctx, []string{variant.ShopifyVariantID}); err != nil {
+				return fmt.Errorf("failed to refresh stock: %w", err)
+			}
+			return nil
+		}
+		defer s.stock.RefreshVariants(ctx, []string{variant.ShopifyVariantID})
 	}
 
 	// On failure keep the stored stock and return the error, so Shopify delivers it again.

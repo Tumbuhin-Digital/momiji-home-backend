@@ -275,6 +275,8 @@ func (s *service) finishOrderEditBalance(
 	}
 
 	s.moveBalanceLinesToLocation(ctx, shopifyOrderID, lines, locationID)
+	// Shopify deducted these units; they no longer count as waiting pre-orders.
+	s.refreshStock(ctx, plan.groupItems)
 	// Before anything that can fail: a retry returns the saved link early and would never
 	// get back here.
 	warnings = append(warnings, s.allowOverselling(ctx, sh.ID, additions)...)

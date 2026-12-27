@@ -600,16 +600,13 @@ func (h *Handler) cancelOpenVariantBatchesIfNeeded(ctx context.Context, variantI
 	if h.batchService == nil {
 		return nil
 	}
-	if nextFulfillmentType == string(FulfillmentTypePreOrder) {
+	if nextFulfillmentType == string(FulfillmentTypePreOrder) || nextFulfillmentType == StatusAutomatic {
 		return nil
 	}
 
 	variant, err := h.service.GetVariantByID(ctx, variantID)
 	if err != nil {
 		return err
-	}
-	if variant.FulfillmentType != FulfillmentTypePreOrder {
-		return nil
 	}
 	if variant.BatchSummary == nil || (variant.BatchSummary.ActiveCount == 0 && variant.BatchSummary.QueuedCount == 0) {
 		return nil

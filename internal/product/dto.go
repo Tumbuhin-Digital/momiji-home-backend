@@ -7,6 +7,9 @@ const (
 	FulfillmentTypeShipReady FulfillmentType = "ship_ready"
 	FulfillmentTypePreOrder  FulfillmentType = "pre_order"
 	FulfillmentTypeInactive  FulfillmentType = "inactive"
+
+	// StatusAutomatic is not stored: it asks for the status that stock leads to.
+	StatusAutomatic = "automatic"
 )
 
 type VariantDTO struct {

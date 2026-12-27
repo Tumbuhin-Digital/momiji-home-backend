@@ -317,6 +317,16 @@ func (s *service) SetVariantQuantity(ctx context.Context, userID, sessionID *str
 // ReconcileShipReadyAgainstInventory re-splits cart lines using live inventory.
 // Total qty per variant is preserved; shortage moves from ship_ready to pre_order.
 func (s *service) ReconcileShipReadyAgainstInventory(ctx context.Context, userID, sessionID *string, liveInv map[string]int) (*ReconcileShipReadyResult, error) {
+	return s.reconcile(ctx, userID, sessionID, liveInv, false)
+}
+
+// ReconcileWithFreeStock also moves pre-order units that are in stock to ship ready. It is
+// for carts whose variants follow stock, where nobody set a product to pre-order by hand.
+func (s *service) ReconcileWithFreeStock(ctx context.Context, userID, sessionID *string, freeStock map[string]int) (*ReconcileShipReadyResult, error) {
+	return s.reconcile(ctx, userID, sessionID, freeStock, true)
+}
+
+func (s *service) reconcile(ctx context.Context, userID, sessionID *string, liveInv map[string]int, bothWays bool) (*ReconcileShipReadyResult, error) {
 	result := &ReconcileShipReadyResult{Variants: make([]ShipReadyInventoryDepletionEvent, 0)}
 	if len(liveInv) == 0 {
 		return result, nil
@@ -345,7 +355,7 @@ func (s *service) ReconcileShipReadyAgainstInventory(ctx context.Context, userID
 	}
 
 	for variantID, qty := range totals {
-		if qty.shipReady <= 0 {
+		if qty.shipReady <= 0 && !bothWays {
 			continue
 		}
 		liveQty, ok := liveInv[variantID]
@@ -361,7 +371,7 @@ func (s *service) ReconcileShipReadyAgainstInventory(ctx context.Context, userID
 			continue
 		}
 		// Admin-forced preorder: nothing to reconcile from ship_ready inventory.
-		if string(variant.FulfillmentType) == string(product.FulfillmentTypePreOrder) {
+		if !bothWays && string(variant.FulfillmentType) == string(product.FulfillmentTypePreOrder) {
 			continue
 		}
 		// Untracked inventory is not constrained by Shopify available qty.
@@ -382,7 +392,11 @@ func (s *service) ReconcileShipReadyAgainstInventory(ctx context.Context, userID
 			continue
 		}
 		moved := qty.shipReady - newShipReady
+		movedToShipReady := 0
 		if moved < 0 {
+			if bothWays {
+				movedToShipReady = -moved
+			}
 			moved = 0
 		}
 
@@ -395,21 +409,22 @@ func (s *service) ReconcileShipReadyAgainstInventory(ctx context.Context, userID
 			return nil, apierror.ErrInternal
 		}
 
-		if moved > 0 {
+		if moved > 0 || movedToShipReady > 0 {
 			result.Changed = true
 			sku := ""
 			if variant.SKU != nil {
 				sku = *variant.SKU
 			}
 			result.Variants = append(result.Variants, ShipReadyInventoryDepletionEvent{
-				VariantID:       variantID,
-				ProductTitle:    variant.Title,
-				ImageURL:        variant.ImageSrc,
-				SKU:             sku,
-				Available:       liveQty,
-				MovedToPreorder: moved,
-				OldShipReady:    qty.shipReady,
-				NewShipReady:    newShipReady,
+				VariantID:        variantID,
+				ProductTitle:     variant.Title,
+				ImageURL:         variant.ImageSrc,
+				SKU:              sku,
+				Available:        liveQty,
+				MovedToPreorder:  moved,
+				MovedToShipReady: movedToShipReady,
+				OldShipReady:     qty.shipReady,
+				NewShipReady:     newShipReady,
 			})
 		}
 	}

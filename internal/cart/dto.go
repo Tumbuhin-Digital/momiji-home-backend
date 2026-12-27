@@ -77,8 +77,12 @@ type ShipReadyInventoryDepletionEvent struct {
 	SKU             string `json:"sku"`
 	Available       int    `json:"available"`
 	MovedToPreorder int    `json:"moved_to_preorder"`
-	OldShipReady    int    `json:"old_ship_ready"`
-	NewShipReady    int    `json:"new_ship_ready"`
+	// MovedToShipReady counts pre-order units that are in stock now and are paid in full.
+	MovedToShipReady int `json:"moved_to_ship_ready"`
+	OldShipReady     int `json:"old_ship_ready"`
+	NewShipReady     int `json:"new_ship_ready"`
+	// Variants lists every changed product; the fields above describe the first one.
+	Variants []ShipReadyInventoryDepletionEvent `json:"variants,omitempty"`
 }
 
 type ReconcileShipReadyResult struct {

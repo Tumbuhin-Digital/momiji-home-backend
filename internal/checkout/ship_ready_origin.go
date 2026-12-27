@@ -54,7 +54,45 @@ func (s *service) planShipReady(ctx context.Context, userID, sessionID *string, 
 // other open checkouts hold. ok is false when a warehouse is not connected to a Shopify
 // location or Shopify cannot be read.
 func (s *service) stockPerWarehouse(ctx context.Context, userID, sessionID *string, demands []warehouse.Demand) (map[string]warehouse.Stock, bool) {
-	if s.locationStock == nil || s.warehouseResolver == nil || len(demands) == 0 {
+	if len(demands) == 0 {
+		return nil, false
+	}
+	variantIDs := make([]string, 0, len(demands))
+	for _, d := range demands {
+		variantIDs = append(variantIDs, d.VariantID)
+	}
+	out, ok := s.unlockedStockPerWarehouse(ctx, variantIDs)
+	if !ok {
+		return nil, false
+	}
+
+	locks, err := s.store.GetOtherLocksByWarehouse(ctx, variantIDs, userID, sessionID)
+	if err != nil {
+		slog.WarnContext(ctx, "stock locks per warehouse unavailable; using the ship-ready default", slog.Any("error", err))
+		return nil, false
+	}
+	for variantID, stock := range out {
+		for code := range stock.Available {
+			stock.Available[code] -= locks[variantID][code]
+		}
+	}
+	return out, true
+}
+
+// unlockedStockPerWarehouse is the stock per warehouse before other open checkouts are counted.
+func (s *service) unlockedStockPerWarehouse(ctx context.Context, variantIDs []string) (map[string]warehouse.Stock, bool) {
+	if s.freeStock != nil {
+		stock, ok, err := s.freeStock.WarehouseStock(ctx, variantIDs)
+		if err != nil {
+			slog.WarnContext(ctx, "free stock per warehouse unavailable; using the ship-ready default", slog.Any("error", err))
+			return nil, false
+		}
+		if ok {
+			return stock, true
+		}
+	}
+
+	if s.locationStock == nil || s.warehouseResolver == nil {
 		return nil, false
 	}
 	codeByLocation := make(map[string]string, 2)
@@ -68,27 +106,16 @@ func (s *service) stockPerWarehouse(ctx context.Context, userID, sessionID *stri
 		locationIDs = append(locationIDs, origin.ShopifyLocationID)
 	}
 
-	variantIDs := make([]string, 0, len(demands))
-	for _, d := range demands {
-		variantIDs = append(variantIDs, d.VariantID)
-	}
 	levels, err := s.locationStock.GetVariantStockAtLocations(ctx, variantIDs, locationIDs)
 	if err != nil {
 		slog.WarnContext(ctx, "stock per warehouse unavailable; using the ship-ready default", slog.Any("error", err))
 		return nil, false
 	}
-	locks, err := s.store.GetOtherLocksByWarehouse(ctx, variantIDs, userID, sessionID)
-	if err != nil {
-		slog.WarnContext(ctx, "stock locks per warehouse unavailable; using the ship-ready default", slog.Any("error", err))
-		return nil, false
-	}
-
 	out := make(map[string]warehouse.Stock, len(levels))
 	for variantID, level := range levels {
 		available := make(map[string]int, len(level.Available))
 		for locationID, qty := range level.Available {
-			code := codeByLocation[locationID]
-			available[code] = qty - locks[variantID][code]
+			available[codeByLocation[locationID]] = qty
 		}
 		out[variantID] = warehouse.Stock{Tracked: level.Tracked, Available: available}
 	}

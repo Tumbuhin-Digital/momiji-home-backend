@@ -33,6 +33,9 @@ type service struct {
 	store             Store
 	productStore      product.Store
 	customTextService preordercustomtext.Service
+	// anyStatus reports that ship-ready variants have batches too, because their status follows
+	// stock. Nil means only variants set to pre-order do.
+	anyStatus func(ctx context.Context) bool
 }
 
 func NewService(store Store, productStore product.Store, customTextService preordercustomtext.Service) Service {
@@ -41,6 +44,19 @@ func NewService(store Store, productStore product.Store, customTextService preor
 		productStore:      productStore,
 		customTextService: customTextService,
 	}
+}
+
+// SetBatchesForAnyStatus lets variants keep and use batches while they are ship ready.
+func (s *service) SetBatchesForAnyStatus(active func(ctx context.Context) bool) {
+	s.anyStatus = active
+}
+
+// batchManaged reports whether pre-order units of the variant count against its batches.
+func (s *service) batchManaged(ctx context.Context, variant *product.ProductVariant) bool {
+	if variant.FulfillmentType == string(product.FulfillmentTypePreOrder) {
+		return true
+	}
+	return s.anyStatus != nil && variant.InventoryTracked && s.anyStatus(ctx)
 }
 
 func (s *service) ListVariantBatches(ctx context.Context, shopifyVariantID string) (*ListVariantBatchesResponse, error) {
@@ -198,13 +214,13 @@ func (s *service) runAllocation(ctx context.Context, shopifyVariantID string, qt
 	if qty < 1 {
 		return nil, apierror.New(http.StatusBadRequest, "validation_error", "qty must be at least 1")
 	}
-	// Allocation is used for forced pre_order variants AND ship_ready overflow
-	// (qty above inventory). Only forced pre_order variants are batch-managed.
+	// Allocation is used for pre-order variants AND the pre-order units of ship-ready ones
+	// (quantity above stock, or shipping later); batchManaged decides whether those count.
 	variant, err := s.loadVariant(ctx, shopifyVariantID)
 	if err != nil {
 		return nil, err
 	}
-	if variant.FulfillmentType != string(product.FulfillmentTypePreOrder) {
+	if !s.batchManaged(ctx, variant) {
 		return &AllocateResult{UnlimitedQty: qty}, nil
 	}
 
@@ -325,7 +341,7 @@ func (s *service) requirePreorderVariant(ctx context.Context, shopifyVariantID s
 	if err != nil {
 		return nil, err
 	}
-	if variant.FulfillmentType != string(product.FulfillmentTypePreOrder) {
+	if !s.batchManaged(ctx, variant) {
 		return nil, apierror.New(http.StatusBadRequest, "invalid_variant_status", "variant must be pre_order")
 	}
 	return variant, nil

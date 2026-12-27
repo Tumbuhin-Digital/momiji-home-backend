@@ -23,6 +23,7 @@ import (
 
 	"github.com/tumbuhindigi-sys/momiji-home-backend/docs"
 	"github.com/tumbuhindigi-sys/momiji-home-backend/internal/auth"
+	"github.com/tumbuhindigi-sys/momiji-home-backend/internal/availability"
 	"github.com/tumbuhindigi-sys/momiji-home-backend/internal/cart"
 	"github.com/tumbuhindigi-sys/momiji-home-backend/internal/checkout"
 	"github.com/tumbuhindigi-sys/momiji-home-backend/internal/config"
@@ -187,6 +188,44 @@ func main() {
 		}
 	}
 	log.Info("Pre-order balance billing", slog.String("method", cfg.Preorder.BalanceMethod))
+
+	// Variant statuses that follow stock (AUTO_SHIP_READY, docs/prd/pengingat-ship-ready.md).
+	// Everything below behaves as before while the setting is off.
+	locationStock, _ := shopifyClient.(shopify.LocationStockReader)
+	stockAvailability := availability.NewService(availability.Mode(cfg.Preorder.AutoShipReady),
+		availability.NewPostgresStore(db), shopifyClient, locationStock, warehouseService)
+	log.Info("Automatic ship-ready status", slog.String("mode", cfg.Preorder.AutoShipReady))
+	if setter, ok := productService.(interface{ SetStockKeeper(product.StockKeeper) }); ok {
+		setter.SetStockKeeper(stockAvailability)
+	}
+	if setter, ok := preorderBatchService.(interface {
+		SetBatchesForAnyStatus(func(context.Context) bool)
+	}); ok {
+		setter.SetBatchesForAnyStatus(stockAvailability.Active)
+	}
+	if setter, ok := stockLockService.(interface {
+		SetInventoryReader(checkout.InventoryReader)
+	}); ok {
+		setter.SetInventoryReader(stockAvailability)
+	}
+	if setter, ok := orderService.(interface {
+		SetStockRefresher(order.StockRefresher)
+	}); ok {
+		setter.SetStockRefresher(stockAvailability)
+	}
+	if setter, ok := webhookService.(interface{ SetStockKeeper(webhook.StockKeeper) }); ok {
+		setter.SetStockKeeper(stockAvailability)
+	}
+	refreshAllStock := func(ctx context.Context) {
+		ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		defer cancel()
+		if err := stockAvailability.RefreshAll(ctx); err != nil {
+			log.Warn("Refreshing stock levels failed", slog.Any("error", err))
+		}
+	}
+	if setter, ok := warehouseService.(interface{ SetOnLocationChange(func()) }); ok {
+		setter.SetOnLocationChange(func() { go refreshAllStock(context.Background()) })
+	}
 	dashboardService := dashboard.NewDashboardService(dashboardStore)
 	settingsService := settings.NewSettingsService(settingsStore)
 
@@ -212,6 +251,9 @@ func main() {
 		}); ok {
 			setter.SetLocationStockReader(reader)
 		}
+	}
+	if setter, ok := checkoutService.(interface{ SetFreeStock(checkout.FreeStock) }); ok {
+		setter.SetFreeStock(stockAvailability)
 	}
 	if setter, ok := checkoutService.(interface{ SetBatchPreviewer(checkout.BatchPreviewer) }); ok {
 		setter.SetBatchPreviewer(preorderBatchService)
@@ -258,6 +300,8 @@ func main() {
 	warehouseHandler := warehouse.NewHandler(warehouseService, cfg.Auth.Secret)
 	warehouseHandler.SetupRoutes(api)
 
+	availability.NewHandler(stockAvailability, cfg.Auth.Secret).SetupRoutes(api)
+
 	// Start scheduled jobs
 	scheduler.StartDailyJob(context.Background(), func(ctx context.Context) {
 		log.Info("Running daily preorder reminders")
@@ -279,6 +323,12 @@ func main() {
 			log.Warn("Pre-order balance reconciliation failed", slog.Any("error", err))
 		}
 	})
+
+	// Backs up the events that refresh single variants, such as an expired settlement.
+	if cfg.Preorder.AutoShipReady != string(availability.ModeOff) {
+		scheduler.StartIntervalJob(context.Background(), 10*time.Minute, refreshAllStock)
+		go refreshAllStock(context.Background())
+	}
 
 	// Backs up the paid webhook that places ship-ready items at their warehouse in Shopify.
 	if placer, ok := orderService.(interface {

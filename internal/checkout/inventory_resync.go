@@ -20,7 +20,7 @@ func shipReadyInventoryDepletedError(details *cart.ShipReadyInventoryDepletionEv
 	return apierror.NewWithDetails(
 		409,
 		"ship_ready_inventory_depleted",
-		"Ship ready inventory has changed; cart was updated to move unavailable quantities to pre-order",
+		"Ship ready inventory has changed; the cart was updated to match the available stock",
 		details,
 	)
 }
@@ -52,7 +52,12 @@ func (s *service) reconcileShipReadyInventory(
 		return nil, nil
 	}
 
-	liveInv, err := s.shopifyCli.GetVariantsInventory(ctx, variantIDs)
+	followsStock := s.statusFollowsStock(ctx)
+	var reader InventoryReader = s.shopifyCli
+	if followsStock {
+		reader = s.freeStock
+	}
+	liveInv, err := reader.GetVariantsInventory(ctx, variantIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -63,7 +68,11 @@ func (s *service) reconcileShipReadyInventory(
 		}
 	}
 
-	result, err := s.cartService.ReconcileShipReadyAgainstInventory(ctx, userID, sessionID, liveInv)
+	reconcile := s.cartService.ReconcileShipReadyAgainstInventory
+	if c, ok := s.cartService.(freeStockCart); ok && followsStock {
+		reconcile = c.ReconcileWithFreeStock
+	}
+	result, err := reconcile(ctx, userID, sessionID, liveInv)
 	if err != nil {
 		return nil, err
 	}
@@ -71,5 +80,6 @@ func (s *service) reconcileShipReadyInventory(
 		return nil, nil
 	}
 	first := result.Variants[0]
+	first.Variants = result.Variants
 	return &first, nil
 }
