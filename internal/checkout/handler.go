@@ -93,13 +93,20 @@ func (h *Handler) GetShippingRates(c *fiber.Ctx) error {
 	}
 
 	// Only admins (manual orders, draft edits) may rate from a warehouse other than the default.
-	if role, _ := c.Locals("role").(string); role != "admin" {
+	role, _ := c.Locals("role").(string)
+	isAdmin := role == "admin"
+	if !isAdmin {
 		req.Origin = ""
 	}
 
 	rates, err := h.checkoutService.GetShippingRates(c.Context(), uid, sid, req)
 	if err != nil {
 		return response.Error(c, err)
+	}
+	if !isAdmin {
+		for i := range rates {
+			rates[i].Origins = nil
+		}
 	}
 	return response.Success(c, fiber.StatusOK, "Shipping rates retrieved", rates)
 }

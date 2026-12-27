@@ -26,6 +26,38 @@ func (s *PostgresStockLockStore) GetActiveLocksForVariant(ctx context.Context, s
 	return int(totalQty), err
 }
 
+func (s *PostgresStockLockStore) GetOtherLocksByWarehouse(ctx context.Context, variantIDs []string, userID, sessionID *string) (map[string]map[string]int, error) {
+	out := make(map[string]map[string]int)
+	if len(variantIDs) == 0 {
+		return out, nil
+	}
+	q := s.db.WithContext(ctx).Model(&StockLock{}).
+		Select("shopify_variant_id, warehouse_origin, SUM(quantity) AS quantity").
+		Where("shopify_variant_id IN ? AND expires_at > ? AND warehouse_origin IS NOT NULL", variantIDs, time.Now()).
+		Group("shopify_variant_id, warehouse_origin")
+	if userID != nil && *userID != "" {
+		q = q.Where("user_id IS DISTINCT FROM ?", *userID)
+	}
+	if sessionID != nil && *sessionID != "" {
+		q = q.Where("session_id IS DISTINCT FROM ?", *sessionID)
+	}
+	var rows []struct {
+		ShopifyVariantID string
+		WarehouseOrigin  string
+		Quantity         int
+	}
+	if err := q.Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	for _, r := range rows {
+		if out[r.ShopifyVariantID] == nil {
+			out[r.ShopifyVariantID] = make(map[string]int)
+		}
+		out[r.ShopifyVariantID][r.WarehouseOrigin] = r.Quantity
+	}
+	return out, nil
+}
+
 func (s *PostgresStockLockStore) CreateLocks(ctx context.Context, locks []StockLock) error {
 	if len(locks) == 0 {
 		return nil

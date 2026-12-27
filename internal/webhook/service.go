@@ -2,6 +2,7 @@ package webhook
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -21,6 +22,7 @@ import (
 	"github.com/tumbuhindigi-sys/momiji-home-backend/internal/preorderbatch"
 	"github.com/tumbuhindigi-sys/momiji-home-backend/internal/product"
 	"github.com/tumbuhindigi-sys/momiji-home-backend/internal/shared/apierror"
+	"github.com/tumbuhindigi-sys/momiji-home-backend/internal/warehouse"
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 )
@@ -39,6 +41,11 @@ type WebhookService interface {
 
 type FulfillmentSyncer interface {
 	SyncFulfillmentOrdersFromShopify(ctx context.Context, orderID, shopifyOrderID string) error
+}
+
+// ShipReadyPlacer makes Shopify ship ship-ready items from the warehouses chosen at checkout.
+type ShipReadyPlacer interface {
+	PlaceShipReadyItems(ctx context.Context, orderID string) error
 }
 
 type service struct {
@@ -159,6 +166,7 @@ type paidCheckoutMeta struct {
 	PreorderWarehouseOrigin  string
 	ShipTogether             bool
 	HoldUntilBatch           string
+	ShipReadyOrigins         []warehouse.Allocation
 }
 
 func parsePaidCheckoutMeta(payload ShopifyOrderWebhook) paidCheckoutMeta {
@@ -183,6 +191,11 @@ func parsePaidCheckoutMeta(payload ShopifyOrderWebhook) paidCheckoutMeta {
 			meta.ShipTogether = val == "true"
 		case "hold_until_batch":
 			meta.HoldUntilBatch = val
+		case warehouse.AllocationsAttribute:
+			if err := json.Unmarshal([]byte(val), &meta.ShipReadyOrigins); err != nil {
+				slog.Warn("ignoring unreadable ship-ready origins", slog.Int64("shopify_order_id", payload.ID), slog.Any("error", err))
+				meta.ShipReadyOrigins = nil
+			}
 		}
 	}
 	return meta
@@ -387,6 +400,14 @@ func (s *service) finalizePaidCheckoutOrder(ctx context.Context, o *order.Order,
 			slog.WarnContext(ctx, "Failed to delete checkout session after paid webhook",
 				slog.String("checkout_reference", meta.CheckoutRef),
 				slog.Any("error", err))
+		}
+	}
+
+	// Not fatal: a scheduled job retries, and the admin sees that the order is not placed yet.
+	if placer, ok := s.fulfillmentSync.(ShipReadyPlacer); ok {
+		if err := placer.PlaceShipReadyItems(ctx, o.ID); err != nil {
+			slog.WarnContext(ctx, "could not place ship-ready items at their warehouse; will retry",
+				slog.String("order_id", o.ID), slog.Any("error", err))
 		}
 	}
 
@@ -726,6 +747,7 @@ func (s *service) HandleOrderPaid(ctx context.Context, payload ShopifyOrderWebho
 		Items:             orderItems,
 		ShopifyOrderID:    &shopifyOrderIDStr,
 		ShipTogether:      meta.ShipTogether,
+		ShipReadyOrigins:  meta.ShipReadyOrigins,
 	}
 	if meta.HoldUntilBatch != "" {
 		newOrder.HoldUntilBatch = &meta.HoldUntilBatch

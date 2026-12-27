@@ -206,6 +206,13 @@ func main() {
 	cartHandler.SetupRoutes(api)
 
 	checkoutService := checkout.NewCheckoutService(cartService, productService, shopifyClient, stockLockService, stockLockStore, settingsStore, cfg.App.FrontendURL, shipstationClient, cfg.ShipStation, warehouseService)
+	if reader, ok := shopifyClient.(shopify.LocationStockReader); ok {
+		if setter, ok := checkoutService.(interface {
+			SetLocationStockReader(shopify.LocationStockReader)
+		}); ok {
+			setter.SetLocationStockReader(reader)
+		}
+	}
 	if setter, ok := checkoutService.(interface{ SetBatchPreviewer(checkout.BatchPreviewer) }); ok {
 		setter.SetBatchPreviewer(preorderBatchService)
 	}
@@ -272,6 +279,17 @@ func main() {
 			log.Warn("Pre-order balance reconciliation failed", slog.Any("error", err))
 		}
 	})
+
+	// Backs up the paid webhook that places ship-ready items at their warehouse in Shopify.
+	if placer, ok := orderService.(interface {
+		PlacePendingShipReadyItems(ctx context.Context) error
+	}); ok {
+		scheduler.StartIntervalJob(context.Background(), 5*time.Minute, func(ctx context.Context) {
+			if err := placer.PlacePendingShipReadyItems(ctx); err != nil {
+				log.Warn("Placing ship-ready items failed", slog.Any("error", err))
+			}
+		})
+	}
 
 	// Start server in a separate goroutinee
 	go func() {

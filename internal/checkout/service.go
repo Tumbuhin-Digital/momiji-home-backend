@@ -47,6 +47,7 @@ type service struct {
 	warehouseResolver warehouse.Resolver
 	batchService      BatchPreviewer
 	batchLockService  preorderbatch.BatchLockService
+	locationStock     shopify.LocationStockReader
 }
 
 type BatchPreviewer interface {
@@ -123,16 +124,11 @@ func (s *service) InitiateCheckout(ctx context.Context, userID, sessionID *strin
 	checkoutRef := uuid.NewString()
 
 	var draftLines []shopify.DraftOrderLineItem
-	var lockReqs []LockRequest
-
 	for _, item := range shipReadyItems {
-		draftLine := buildShipReadyDraftLine(item)
-		draftLines = append(draftLines, draftLine)
-		lockReqs = append(lockReqs, LockRequest{
-			ShopifyVariantID: item.VariantID,
-			Quantity:         item.Quantity,
-		})
+		draftLines = append(draftLines, buildShipReadyDraftLine(item))
 	}
+	originPlan := s.planShipReady(ctx, userID, sessionID, shipReadyItems)
+	lockReqs := originPlan.lockRequests()
 
 	var lockExpiresAt time.Time
 	if len(lockReqs) > 0 {
@@ -281,6 +277,8 @@ func (s *service) InitiateCheckout(ctx context.Context, userID, sessionID *strin
 		}
 	}
 
+	draftInput.CustomAttributes = originPlan.applyToDraft(ctx, draftInput.CustomAttributes)
+
 	// Set shipping line for ship-ready items using live ShipStation rates
 	if len(shipReadyItems) > 0 {
 		if req.Zip == "" {
@@ -301,7 +299,7 @@ func (s *service) InitiateCheckout(ctx context.Context, userID, sessionID *strin
 				Country:  country,
 				Segment:  "ship_ready",
 			}
-			rates, rateErr := s.GetShippingRates(ctx, userID, sessionID, ratesReq)
+			rates, rateErr := s.rateShipReady(ctx, shipReadyItems, originPlan, ratesReq)
 			if rateErr != nil {
 				slog.WarnContext(ctx, "ship ready shipping rate lookup failed",
 					slog.String("checkout_reference", checkoutRef),
@@ -564,7 +562,14 @@ func (s *service) GetShippingRates(ctx context.Context, userID, sessionID *strin
 		return []ShippingRateDTO{}, nil
 	}
 
-	return s.calculateRatesForItems(ctx, items, rateReq)
+	if rateReq.Segment == warehouse.SegmentShipReady {
+		return s.rateShipReady(ctx, items, s.planShipReady(ctx, userID, sessionID, items), rateReq)
+	}
+	originCode := warehouse.CodeEast
+	if s.warehouseResolver != nil {
+		originCode = s.warehouseResolver.ResolveOrigin(rateReq.Segment, rateReq.Origin)
+	}
+	return s.calculateRatesForItems(ctx, items, rateReq, originCode)
 }
 
 func (s *service) resolveExplicitLineItems(ctx context.Context, lineItems []ShippingRateLineItem) ([]cart.CartItem, error) {
@@ -625,14 +630,6 @@ func (s *service) groundServiceCode(originCode string) string {
 	return "ups_ground"
 }
 
-// shipReadyOrigin is the warehouse ship-ready items are rated from.
-func (s *service) shipReadyOrigin() string {
-	if s.warehouseResolver == nil {
-		return warehouse.CodeEast
-	}
-	return s.warehouseResolver.ResolveOrigin(warehouse.SegmentShipReady, "")
-}
-
 func (s *service) matchShippingRate(rates []ShippingRateDTO, shippingMethod, originCode string) *ShippingRateDTO {
 	groundCode := s.groundServiceCode(originCode)
 	if shippingMethod != "" {
@@ -653,7 +650,7 @@ func (s *service) matchShippingRate(rates []ShippingRateDTO, shippingMethod, ori
 	return nil
 }
 
-func (s *service) calculateRatesForItems(ctx context.Context, items []cart.CartItem, rateReq ShippingRatesRequest) ([]ShippingRateDTO, error) {
+func (s *service) calculateRatesForItems(ctx context.Context, items []cart.CartItem, rateReq ShippingRatesRequest, originCode string) ([]ShippingRateDTO, error) {
 	var units []shipping.PackableUnit
 	for _, item := range items {
 		if item.IsLtl {
@@ -687,11 +684,6 @@ func (s *service) calculateRatesForItems(ctx context.Context, items []cart.CartI
 			return []ShippingRateDTO{}, nil
 		}
 		return nil, shipping.ToAPIError(shipping.PackageEmpty())
-	}
-
-	originCode := warehouse.CodeEast
-	if s.warehouseResolver != nil {
-		originCode = s.warehouseResolver.ResolveOrigin(rateReq.Segment, rateReq.Origin)
 	}
 
 	if s.warehouseResolver == nil {

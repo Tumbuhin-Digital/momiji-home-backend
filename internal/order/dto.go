@@ -125,6 +125,20 @@ type OrderResponse struct {
 	Fulfillments        []FulfillmentDTO      `json:"fulfillments,omitempty"`
 	ShipTogether        bool                  `json:"ship_together"`
 	HoldUntilBatch      string                `json:"hold_until_batch,omitempty"`
+	// ShipReadyOrigins is only sent to admins.
+	ShipReadyOrigins *ShipReadyOriginsDTO `json:"ship_ready_origins,omitempty"`
+}
+
+type ShipReadyOriginsDTO struct {
+	Items []ShipReadyOriginDTO `json:"items"`
+	// Placed is false until Shopify ships the items from these warehouses.
+	Placed bool `json:"placed"`
+}
+
+type ShipReadyOriginDTO struct {
+	Title     string `json:"title"`
+	Warehouse string `json:"warehouse"`
+	Quantity  int    `json:"quantity"`
 }
 
 type OrderItemDetail struct {

@@ -16,6 +16,7 @@ const stockLockTTL = 15 * time.Minute
 type LockRequest struct {
 	ShopifyVariantID string
 	Quantity         int
+	WarehouseOrigin  string // empty when stock per warehouse is unknown
 }
 
 type StockLockService interface {
@@ -78,7 +79,14 @@ func (s *stockLockService) AcquireLocks(
 	}
 
 	var newLocks []StockLock
+	// A variant split over two warehouses arrives as two requests against one total.
+	requested := make(map[string]int)
 	for _, req := range requests {
+		var origin *string
+		if req.WarehouseOrigin != "" {
+			code := req.WarehouseOrigin
+			origin = &code
+		}
 		if untracked[req.ShopifyVariantID] {
 			newLocks = append(newLocks, StockLock{
 				UserID:            userID,
@@ -86,6 +94,7 @@ func (s *stockLockService) AcquireLocks(
 				CheckoutReference: &checkoutRef,
 				ShopifyVariantID:  req.ShopifyVariantID,
 				Quantity:          req.Quantity,
+				WarehouseOrigin:   origin,
 				ExpiresAt:         expiresAt,
 			})
 			continue
@@ -101,12 +110,14 @@ func (s *stockLockService) AcquireLocks(
 			return time.Time{}, err
 		}
 
-		available := inventoryQty - lockedQty
+		available := inventoryQty - lockedQty - requested[req.ShopifyVariantID]
 		if available < req.Quantity {
 			return time.Time{}, apierror.New(422, "out_of_stock", "Not enough inventory available for variant: "+req.ShopifyVariantID)
 		}
 
+		requested[req.ShopifyVariantID] += req.Quantity
 		newLocks = append(newLocks, StockLock{
+			WarehouseOrigin:   origin,
 			ShopifyVariantID:  req.ShopifyVariantID,
 			Quantity:          req.Quantity,
 			SessionID:         sessionID,

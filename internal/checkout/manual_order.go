@@ -168,8 +168,9 @@ func (s *service) CreateManualOrder(ctx context.Context, req ManualOrderRequest)
 	if len(shipReady) > 0 {
 		ratesReq := ratesBase
 		ratesReq.Segment = "ship_ready"
-		ratesReq.LineItems = toShippingRateLineItems(shipReady)
-		rates, rateErr := s.GetShippingRates(ctx, nil, nil, ratesReq)
+		originPlan := s.planShipReady(ctx, nil, nil, shipReady)
+		draftInput.CustomAttributes = originPlan.applyToDraft(ctx, draftInput.CustomAttributes)
+		rates, rateErr := s.rateShipReady(ctx, shipReady, originPlan, ratesReq)
 		if rateErr != nil {
 			slog.WarnContext(ctx, "manual order ship ready shipping rate lookup failed",
 				slog.String("checkout_reference", checkoutRef),
@@ -323,8 +324,9 @@ func (s *service) UpdateDraftOrderItems(ctx context.Context, req UpdateDraftOrde
 	if len(shipReady) > 0 {
 		ratesReq := ratesBase
 		ratesReq.Segment = "ship_ready"
-		ratesReq.LineItems = toShippingRateLineItems(shipReady)
-		rates, rateErr := s.GetShippingRates(ctx, nil, nil, ratesReq)
+		originPlan := s.planShipReady(ctx, nil, nil, shipReady)
+		draftInput.CustomAttributes = originPlan.applyToDraft(ctx, draftInput.CustomAttributes)
+		rates, rateErr := s.rateShipReady(ctx, shipReady, originPlan, ratesReq)
 		if rateErr != nil {
 			slog.WarnContext(ctx, "draft edit ship ready shipping rate lookup failed",
 				slog.String("draft_order_id", draftID),
@@ -372,6 +374,9 @@ func (s *service) UpdateDraftOrderItems(ctx context.Context, req UpdateDraftOrde
 	} else {
 		draftInput.CustomAttributes = removeDraftAttr(draftInput.CustomAttributes, "preorder_shipping_estimate")
 		draftInput.CustomAttributes = removeDraftAttr(draftInput.CustomAttributes, PreOrderShippingPrepaidAttribute)
+	}
+	if len(shipReady) == 0 {
+		draftInput.CustomAttributes = removeDraftAttr(draftInput.CustomAttributes, warehouse.AllocationsAttribute)
 	}
 	if shippingMethod != "" {
 		draftInput.CustomAttributes = upsertDraftAttr(draftInput.CustomAttributes, "preorder_shipping_method", shippingMethod)

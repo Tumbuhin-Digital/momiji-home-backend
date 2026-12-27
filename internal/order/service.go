@@ -638,6 +638,10 @@ func (s *service) GetOrder(ctx context.Context, userID, orderID string) (*OrderR
 	if o.ShippingMethod != nil {
 		dto.ShippingMethod = *o.ShippingMethod
 	}
+	// An empty userID means the caller is an admin; customers do not see warehouses.
+	if userID == "" {
+		dto.ShipReadyOrigins = shipReadyOriginsDTO(o)
+	}
 
 	if len(preOrder) > 0 {
 		shipment, err := s.store.GetPreorderShipment(ctx, orderID)

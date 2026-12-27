@@ -187,4 +187,8 @@ type ShippingRateDTO struct {
 	Cost         string `json:"cost"`
 	Currency     string `json:"currency"`
 	DeliveryDays *int   `json:"delivery_days,omitempty"`
+	// Shipments is how many shipments the cost covers; set for ship-ready rates.
+	Shipments int `json:"shipments,omitempty"`
+	// Origins are the warehouses those shipments leave from; only admins receive them.
+	Origins []string `json:"origins,omitempty"`
 }

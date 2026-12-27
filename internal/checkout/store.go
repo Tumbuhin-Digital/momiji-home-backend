@@ -9,6 +9,7 @@ type StockLock struct {
 	ID                string `gorm:"primaryKey;type:uuid;default:gen_random_uuid()"`
 	ShopifyVariantID  string
 	Quantity          int
+	WarehouseOrigin   *string // nil when stock per warehouse is unknown
 	SessionID         *string
 	UserID            *string
 	CheckoutReference *string
@@ -43,6 +44,8 @@ func (CheckoutSession) TableName() string {
 
 type StockLockStore interface {
 	GetActiveLocksForVariant(ctx context.Context, shopifyVariantID string) (int, error)
+	// GetOtherLocksByWarehouse sums active locks of other customers: variant -> warehouse -> units.
+	GetOtherLocksByWarehouse(ctx context.Context, variantIDs []string, userID, sessionID *string) (map[string]map[string]int, error)
 	CreateLocks(ctx context.Context, locks []StockLock) error
 	DeleteLocksBySession(ctx context.Context, userID, sessionID *string) error
 	DeleteLocksByCheckoutReference(ctx context.Context, checkoutReference string, userID, sessionID *string) error

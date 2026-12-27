@@ -18,6 +18,10 @@ type memoryStockLockStore struct {
 	sessions map[string]CheckoutSession
 }
 
+func (m *memoryStockLockStore) GetOtherLocksByWarehouse(context.Context, []string, *string, *string) (map[string]map[string]int, error) {
+	return nil, nil
+}
+
 func (m *memoryStockLockStore) GetActiveLocksForVariant(_ context.Context, shopifyVariantID string) (int, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

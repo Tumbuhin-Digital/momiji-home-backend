@@ -12,6 +12,10 @@ type zipLookupStore struct {
 	byZip map[string]*UsZipCode
 }
 
+func (s *zipLookupStore) GetOtherLocksByWarehouse(context.Context, []string, *string, *string) (map[string]map[string]int, error) {
+	return nil, nil
+}
+
 func (s *zipLookupStore) GetActiveLocksForVariant(context.Context, string) (int, error) {
 	return 0, nil
 }

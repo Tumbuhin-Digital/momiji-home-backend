@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/tumbuhindigi-sys/momiji-home-backend/internal/customer"
+	"github.com/tumbuhindigi-sys/momiji-home-backend/internal/warehouse"
 )
 
 type Order struct {
@@ -29,6 +30,10 @@ type Order struct {
 	Note                *string
 	ShipTogether        bool
 	HoldUntilBatch      *string
+	// ShipReadyOrigins is where the ship-ready units ship from, chosen at checkout.
+	ShipReadyOrigins []warehouse.Allocation `gorm:"column:ship_ready_origins;type:jsonb;serializer:json"`
+	// ShipReadyPlacedAt is set once Shopify ships those units from the chosen locations.
+	ShipReadyPlacedAt *time.Time
 	CreatedAt           time.Time
 	UpdatedAt           time.Time
 

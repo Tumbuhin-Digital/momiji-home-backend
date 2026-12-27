@@ -191,6 +191,23 @@ func TestAddOrderEditVariantRecognisesMissingLocation(t *testing.T) {
 	}
 }
 
+func TestGetVariantStockAtLocations(t *testing.T) {
+	client, sent := cannedClient(t, map[string]string{"VariantStockAtLocations": `{"data":{
+		"nodes":[{"id":"v1","inventoryItem":{"tracked":true}},null],
+		"stock":[{"id":"v1","inventoryItem":{"l0":{"quantities":[{"quantity":3}]},"l1":null}},null]}}`})
+	got, err := client.GetVariantStockAtLocations(context.Background(), []string{"v1", "gone"}, []string{"east", "west"})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if (*sent)[0]["l0"] != "east" || (*sent)[0]["l1"] != "west" {
+		t.Fatalf("unexpected variables: %v", (*sent)[0])
+	}
+	st, ok := got["v1"]
+	if _, keepsWest := st.Available["west"]; !ok || len(got) != 1 || !st.Tracked || st.Available["east"] != 3 || keepsWest {
+		t.Fatalf("unexpected stock: %+v", got)
+	}
+}
+
 func TestListLocationsReadsAddressAndMissingAddress(t *testing.T) {
 	client, _ := cannedClient(t, map[string]string{"includeLegacy: true": `{"data":{"locations":{"nodes":[
 		{"id":"gid://shopify/Location/1","name":"Manymoons","isPrimary":true,"address":{"address1":"90 Dayton Avenue","city":"Passaic","provinceCode":"NJ","zip":"07055","countryCode":"US","phone":"+1201"}},
