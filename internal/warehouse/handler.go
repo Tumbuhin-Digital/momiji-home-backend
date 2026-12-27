@@ -21,6 +21,7 @@ func (h *Handler) SetupRoutes(router fiber.Router) {
 	group.Use(middleware.Auth(h.jwtSecret))
 	group.Use(middleware.RBAC("admin"))
 	group.Get("/", h.ListWarehouses)
+	group.Put("/default", h.SetDefaultWarehouse)
 	group.Patch("/:code", h.UpdateWarehouse)
 }
 
@@ -37,6 +38,28 @@ func (h *Handler) ListWarehouses(c *fiber.Ctx) error {
 		return response.Error(c, err)
 	}
 	return response.Success(c, fiber.StatusOK, "Warehouses retrieved", res)
+}
+
+// SetDefaultWarehouse godoc
+// @Summary Set the warehouse new pre-orders ship from
+// @Tags Settings
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param body body SetDefaultWarehouseRequest true "Default warehouse payload"
+// @Success 200 {object} response.Envelope{data=WarehouseListResponse}
+// @Router /settings/warehouses/default [put]
+func (h *Handler) SetDefaultWarehouse(c *fiber.Ctx) error {
+	var req SetDefaultWarehouseRequest
+	if err := c.BodyParser(&req); err != nil {
+		return response.Error(c, apierror.ErrBadRequest)
+	}
+
+	res, err := h.service.SetDefault(c.Context(), req.Code)
+	if err != nil {
+		return response.Error(c, err)
+	}
+	return response.Success(c, fiber.StatusOK, "Default warehouse updated successfully", res)
 }
 
 // UpdateWarehouse godoc

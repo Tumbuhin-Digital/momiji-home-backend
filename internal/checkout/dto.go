@@ -15,7 +15,6 @@ type CheckoutSummaryRequest struct {
 	State          string `json:"state,omitempty"`
 	Zip            string `json:"zip,omitempty"`
 	Country        string `json:"country,omitempty"`
-	Origin         string `json:"origin,omitempty"` // pre_order warehouse: east | west
 }
 
 // ShippingLookupError is a classified rate failure for one checkout segment.
@@ -80,7 +79,7 @@ type InitiateCheckoutRequest struct {
 	BillingZip           string `json:"billing_zip,omitempty"`
 	BillingCountry       string `json:"billing_country,omitempty"`
 	BillingPhone         string `json:"billing_phone,omitempty"`
-	Origin               string `json:"origin,omitempty"` // pre_order warehouse: east | west
+	Origin               string `json:"origin,omitempty"` // ignored: customer pre-orders ship from the default warehouse
 	AcceptBatchDepletion bool   `json:"accept_batch_depletion"`
 	ShipTogether         bool   `json:"ship_together"`
 }
@@ -110,7 +109,7 @@ type ShippingRatesRequest struct {
 	Zip       string                 `json:"zip" validate:"required"`
 	Country   string                 `json:"country" validate:"required"`
 	Segment   string                 `json:"segment,omitempty"` // "ship_ready" | "pre_order"
-	Origin    string                 `json:"origin,omitempty"`  // "east" | "west" (pre_order only)
+	Origin    string                 `json:"origin,omitempty"`  // "east" | "west" (pre_order only, admin only; empty = default warehouse)
 	LineItems []ShippingRateLineItem `json:"line_items,omitempty"`
 }
 

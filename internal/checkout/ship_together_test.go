@@ -6,6 +6,7 @@ import (
 
 	"github.com/tumbuhindigi-sys/momiji-home-backend/internal/cart"
 	"github.com/tumbuhindigi-sys/momiji-home-backend/internal/preorderbatch"
+	"github.com/tumbuhindigi-sys/momiji-home-backend/internal/product"
 )
 
 type stubBatchPreviewer struct {
@@ -17,20 +18,88 @@ func (s *stubBatchPreviewer) PreviewAllocation(context.Context, string, int, *st
 	return s.result, s.err
 }
 
-func TestValidateShipTogether_RequiresMixedCart(t *testing.T) {
+func TestShipTogetherApplies(t *testing.T) {
 	t.Parallel()
 
-	mixed := &cart.CartResponse{
-		ShipReady: []cart.CartItem{{VariantID: "v1"}},
-		PreOrder:  []cart.CartItem{{VariantID: "v2"}},
+	ready := []cart.CartItem{{VariantID: "v1"}}
+	if !shipTogetherApplies(true, ready) {
+		t.Fatal("a cart with ship-ready items can be shipped later")
 	}
-	if err := validateShipTogether(mixed, true); err != nil {
-		t.Fatalf("expected mixed cart to pass, got %v", err)
+	if shipTogetherApplies(true, nil) {
+		t.Fatal("an all pre-order cart is an ordinary pre-order")
 	}
+	if shipTogetherApplies(false, ready) {
+		t.Fatal("must stay off when not requested")
+	}
+}
 
-	shipOnly := &cart.CartResponse{ShipReady: []cart.CartItem{{VariantID: "v1"}}}
-	if err := validateShipTogether(shipOnly, true); err == nil {
-		t.Fatal("expected ship-only cart to fail ship_together validation")
+type fixedCartService struct {
+	cart.CartService
+	res *cart.CartResponse
+}
+
+func (s fixedCartService) GetCartResponse(context.Context, *string, *string) (*cart.CartResponse, error) {
+	return s.res, nil
+}
+
+type stubCheckoutStore struct{ StockLockStore }
+
+func (stubCheckoutStore) UpsertCheckoutSession(context.Context, *CheckoutSession) error { return nil }
+
+func draftHasAttr(shop *recordingManualShopClient, key, value string) bool {
+	return draftAttr(shop.lastDraft.CustomAttributes, key) == value
+}
+
+// A cart of only ship-ready items bought as "ship later": every line is a 50% deposit, no
+// stock is locked (stockLockService is nil and would panic), and the origin the browser
+// sends is ignored in favour of the default warehouse.
+func TestInitiateCheckout_ShipLaterWithOnlyShipReadyItems(t *testing.T) {
+	shop := &recordingManualShopClient{}
+	products := &stubProductService{variants: map[string]*product.VariantDTO{
+		"gid://v/1": {ID: "gid://v/1", Title: "Shelf", WSPrice: "180.00", FulfillmentType: product.FulfillmentTypeShipReady, InventoryQuantity: 10, WeightKg: 4},
+	}}
+	svc := newManualOrderService(products, shop)
+	svc.store = stubCheckoutStore{testZipStore()}
+	svc.cartService = fixedCartService{res: &cart.CartResponse{ShipReady: []cart.CartItem{
+		{VariantID: "gid://v/1", Title: "Shelf", Quantity: 2, UnitPrice: "180.00", Weight: 4, WeightUnit: "KILOGRAMS"},
+	}}}
+
+	_, err := svc.InitiateCheckout(context.Background(), nil, nil, InitiateCheckoutRequest{
+		FirstName: "Jane", LastName: "Doe", Phone: "+15551234567", Address1: "1 Main St",
+		City: "New York", State: "NY", Zip: "10001", Country: "US",
+		ShippingMethod: "ups_ground", ShipTogether: true, Origin: "west",
+	})
+	if err != nil {
+		t.Fatalf("InitiateCheckout error: %v", err)
+	}
+	if len(shop.lastDraft.LineItems) != 2 || shop.lastDraft.LineItems[0].VariantID != "" {
+		t.Fatalf("expected a deposit line plus the shipping deposit, got %+v", shop.lastDraft.LineItems)
+	}
+	if shop.lastDraft.ShippingLine != nil {
+		t.Fatal("ship-ready shipping must not be charged")
+	}
+	if !draftHasAttr(shop, "ship_together", "true") || !draftHasAttr(shop, "preorder_warehouse_origin", "east") {
+		t.Fatalf("unexpected attributes: %+v", shop.lastDraft.CustomAttributes)
+	}
+}
+
+func TestCreateManualOrder_ShipLaterKeepsAdminWarehouse(t *testing.T) {
+	shop := &recordingManualShopClient{}
+	svc := newManualOrderService(&stubProductService{variants: map[string]*product.VariantDTO{
+		"gid://v/1": {ID: "gid://v/1", Title: "Shelf", WSPrice: "180.00", FulfillmentType: product.FulfillmentTypeShipReady, InventoryQuantity: 10, WeightKg: 4},
+	}}, shop)
+
+	_, err := svc.CreateManualOrder(context.Background(), ManualOrderRequest{
+		Email: "jane@example.com", FirstName: "Jane", LastName: "Doe", Phone: "+15551234567",
+		Address1: "1 Main St", City: "New York", State: "NY", Zip: "10001", Country: "US",
+		ShippingMethod: "ups_ground", ShipTogether: true, Origin: "west",
+		LineItems: []ManualOrderLineItem{{VariantID: "gid://v/1", Quantity: 1}},
+	})
+	if err != nil {
+		t.Fatalf("CreateManualOrder error: %v", err)
+	}
+	if !draftHasAttr(shop, "ship_together", "true") || !draftHasAttr(shop, "preorder_warehouse_origin", "west") {
+		t.Fatalf("unexpected attributes: %+v", shop.lastDraft.CustomAttributes)
 	}
 }
 

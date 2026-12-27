@@ -225,6 +225,23 @@ func buildPreorderShipmentFromPacking(orderID string, packing []PackingItemDTO, 
 	return shipment, PackingToDBItems(packing), nil
 }
 
+// changedWarehouseOrigin returns the warehouse an admin moves the group to, or "" when the
+// request keeps the current one. The warehouse is locked once the balance is requested,
+// because that request already billed this shipping and may have deducted stock.
+func changedWarehouseOrigin(shipment *PreorderShipment, current, requested string) (string, error) {
+	if requested == "" {
+		return "", nil
+	}
+	next := warehouse.NormalizeCode(requested)
+	if next == current {
+		return "", nil
+	}
+	if shipment != nil && (shipment.InvoiceSentAt != nil || shipment.InvoicePaidAt != nil || shipment.IsOrderEditBalance()) {
+		return "", errWarehouseOriginLocked
+	}
+	return next, nil
+}
+
 func resolveWarehouseOrigin(shipment *PreorderShipment) string {
 	if shipment != nil && shipment.WarehouseOrigin != "" {
 		return warehouse.NormalizeCode(shipment.WarehouseOrigin)

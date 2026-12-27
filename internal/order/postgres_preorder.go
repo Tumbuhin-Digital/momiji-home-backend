@@ -157,6 +157,10 @@ func buildPreorderShipmentUpsertUpdates(shipment *PreorderShipment) map[string]i
 	if shipment.WarehouseOrigin != "" {
 		updates["warehouse_origin"] = shipment.WarehouseOrigin
 	}
+	if shipment.OriginChanged {
+		updates["final_shipping_price"] = nil
+		updates["rate_calculated_at"] = nil
+	}
 	if shipment.EstimatedShipping != nil {
 		updates["estimated_shipping"] = shipment.EstimatedShipping
 	}
@@ -217,8 +221,16 @@ func (s *PostgresStore) UpsertPreorderShipment(ctx context.Context, shipment *Pr
 				shipment.BatchID = existing.BatchID
 			}
 			updates := buildPreorderShipmentUpsertUpdates(shipment)
-			if err := tx.Model(&PreorderShipment{}).Where("id = ?", existing.ID).Updates(updates).Error; err != nil {
-				return err
+			q := tx.Model(&PreorderShipment{}).Where("id = ?", existing.ID)
+			if shipment.OriginChanged {
+				q = q.Where("invoice_sent_at IS NULL AND invoice_paid_at IS NULL AND balance_method IS DISTINCT FROM ?", BalanceMethodOrderEdit)
+			}
+			result := q.Updates(updates)
+			if result.Error != nil {
+				return result.Error
+			}
+			if shipment.OriginChanged && result.RowsAffected == 0 {
+				return ErrWarehouseOriginLocked
 			}
 		}
 

@@ -186,6 +186,9 @@ type PackingItemDTO struct {
 type CalculatePreorderShippingRequest struct {
 	BatchID *string          `json:"batch_id"`
 	Packing []PackingItemDTO `json:"packing" validate:"required,min=1,dive"`
+	// WarehouseOrigin rates the group from another warehouse without saving it; the
+	// warehouse changes when the shipping price is saved.
+	WarehouseOrigin string `json:"warehouse_origin,omitempty" validate:"omitempty,oneof=east west"`
 }
 
 type CalculatePreorderShippingResponse struct {
@@ -206,6 +209,8 @@ type UpdatePreorderShippingRequest struct {
 	FinalShippingPrice float64          `json:"final_shipping_price" validate:"required,min=0"`
 	ShippingNotes      string           `json:"shipping_notes"`
 	Packing            []PackingItemDTO `json:"packing,omitempty"`
+	// WarehouseOrigin moves the group to another warehouse, priced at FinalShippingPrice.
+	WarehouseOrigin string `json:"warehouse_origin,omitempty" validate:"omitempty,oneof=east west"`
 }
 
 type RequestSecondPaymentRequest struct {

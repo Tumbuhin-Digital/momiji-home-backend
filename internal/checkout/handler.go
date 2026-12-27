@@ -92,6 +92,11 @@ func (h *Handler) GetShippingRates(c *fiber.Ctx) error {
 		req.Country = "US"
 	}
 
+	// Only admins (manual orders, draft edits) may rate from a warehouse other than the default.
+	if role, _ := c.Locals("role").(string); role != "admin" {
+		req.Origin = ""
+	}
+
 	rates, err := h.checkoutService.GetShippingRates(c.Context(), uid, sid, req)
 	if err != nil {
 		return response.Error(c, err)
@@ -226,7 +231,6 @@ func summaryRatesRequest(req CheckoutSummaryRequest, country, segment string) Sh
 		Zip:      req.Zip,
 		Country:  country,
 		Segment:  segment,
-		Origin:   req.Origin,
 	}
 }
 

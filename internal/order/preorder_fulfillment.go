@@ -144,6 +144,13 @@ func (s *service) CalculatePreorderShipping(ctx context.Context, userID, orderID
 			originCode = warehouse.NormalizeCode(legacy.WarehouseOrigin)
 		}
 	}
+	newOrigin, err := changedWarehouseOrigin(existingShipment, originCode, req.WarehouseOrigin)
+	if err != nil {
+		return nil, err
+	}
+	if newOrigin != "" {
+		originCode = newOrigin
+	}
 	origin, err := s.warehouseResolver.GetOrigin(ctx, originCode)
 	if err != nil {
 		return nil, shipping.ToAPIError(shipping.WarehouseOrigin("Failed to resolve warehouse origin"))
@@ -211,8 +218,12 @@ func (s *service) CalculatePreorderShipping(ctx context.Context, userID, orderID
 		shipment.EstimatedShipping = &liveEstimate
 	}
 
-	if err := s.store.UpsertPreorderShipment(ctx, shipment, dbPacking); err != nil {
-		return nil, apierror.ErrInternal
+	// A rate from another warehouse is only a quote until the admin saves the price, so the
+	// saved warehouse and the saved price always belong together.
+	if newOrigin == "" {
+		if err := s.store.UpsertPreorderShipment(ctx, shipment, dbPacking); err != nil {
+			return nil, apierror.ErrInternal
+		}
 	}
 
 	groundCode := origin.GroundServiceCode
@@ -280,6 +291,10 @@ func (s *service) UpdatePreorderShipping(ctx context.Context, userID, orderID st
 		return nil, apierror.New(http.StatusBadRequest, "invalid_request", "Packing plan is required before setting final shipping price")
 	}
 
+	if req.WarehouseOrigin != "" && len(req.Packing) == 0 {
+		return nil, apierror.New(http.StatusBadRequest, "invalid_request", "Packing plan is required to change the warehouse")
+	}
+
 	var packingShipment *PreorderShipment
 	var packingItems []PreorderPackingItem
 	if len(req.Packing) > 0 {
@@ -333,6 +348,14 @@ func (s *service) UpdatePreorderShipping(ctx context.Context, userID, orderID st
 				packingShipment.WarehouseOrigin = shipment.WarehouseOrigin
 			}
 		}
+		newOrigin, originErr := changedWarehouseOrigin(shipment, originCode, req.WarehouseOrigin)
+		if originErr != nil {
+			return nil, originErr
+		}
+		if newOrigin != "" {
+			packingShipment.WarehouseOrigin = newOrigin
+			packingShipment.OriginChanged = true
+		}
 		packingItems = PackingToDBItems(packing)
 	}
 
@@ -351,6 +374,9 @@ func (s *service) UpdatePreorderShipping(ctx context.Context, userID, orderID st
 
 	if packingShipment != nil {
 		if err := s.store.UpsertPreorderShipment(ctx, packingShipment, packingItems); err != nil {
+			if errors.Is(err, ErrWarehouseOriginLocked) {
+				return nil, errWarehouseOriginLocked
+			}
 			return nil, apierror.ErrInternal
 		}
 		if shipment == nil {
@@ -399,6 +425,8 @@ func (s *service) UpdatePreorderShipping(ctx context.Context, userID, orderID st
 	dto := s.toPreorderShipmentDTO(updated)
 	return &dto, nil
 }
+
+var errWarehouseOriginLocked = apierror.New(http.StatusConflict, "warehouse_locked", "The second payment has already been requested for this group; its warehouse can no longer be changed")
 
 var errSecondPaymentAlreadyPaid = apierror.New(http.StatusConflict, "invalid_transition", "This group's second payment has already been paid; shipping can no longer be changed")
 

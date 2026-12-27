@@ -30,6 +30,10 @@ type UpdateWarehouseRequest struct {
 	GroundServiceCode      *string `json:"ground_service_code"`
 }
 
+type SetDefaultWarehouseRequest struct {
+	Code string `json:"code"`
+}
+
 func toDTO(w Warehouse) WarehouseDTO {
 	return WarehouseDTO{
 		Code:                   w.Code,

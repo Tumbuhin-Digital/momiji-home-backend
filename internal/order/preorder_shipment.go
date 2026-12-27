@@ -9,6 +9,10 @@ import (
 // change to its invoice could be saved.
 var ErrPreorderShipmentPaid = errors.New("preorder shipment invoice already paid")
 
+// ErrWarehouseOriginLocked reports that a group's second payment was requested before a
+// change of its warehouse could be saved.
+var ErrWarehouseOriginLocked = errors.New("preorder shipment warehouse is locked")
+
 // PreorderShipment stores pre-order fulfillment shipping state per order group.
 // BatchID nil means the unbatched (regular) pre-order group.
 type PreorderShipment struct {
@@ -50,6 +54,10 @@ type PreorderShipment struct {
 	UpdatedAt                    time.Time
 
 	PackingItems []PreorderPackingItem `gorm:"foreignKey:PreorderShipmentID"`
+
+	// OriginChanged tells the upsert that WarehouseOrigin is a new choice: the price and rate
+	// of the old warehouse are dropped, and the row must not have a balance request yet.
+	OriginChanged bool `gorm:"-"`
 }
 
 func (PreorderShipment) TableName() string {

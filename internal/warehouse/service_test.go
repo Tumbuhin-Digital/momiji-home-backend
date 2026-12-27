@@ -54,6 +54,14 @@ func (m *mockStore) UpdateByCode(ctx context.Context, code string, updates map[s
 	return &row, nil
 }
 
+func (m *mockStore) SetDefault(ctx context.Context, code string) error {
+	for k, row := range m.rows {
+		row.IsDefault = k == code
+		m.rows[k] = row
+	}
+	return nil
+}
+
 func gormErrRecordNotFound() error {
 	return errRecordNotFound{}
 }
@@ -76,6 +84,47 @@ func TestResolveOriginPreOrderUsesRequested(t *testing.T) {
 	}
 	if got := svc.ResolveOrigin("pre_order", ""); got != CodeEast {
 		t.Fatalf("expected default east, got %s", got)
+	}
+}
+
+func TestSetDefault_AppliesToOrdersWithoutExplicitOrigin(t *testing.T) {
+	ctx := context.Background()
+	svc := NewService(&mockStore{rows: map[string]Warehouse{
+		CodeEast: {Code: CodeEast, Address1: "1 St", City: "Passaic", State: "NJ", Zip: "07055", IsDefault: true},
+		CodeWest: {Code: CodeWest, Address1: "2 St", City: "Ontario", State: "CA", Zip: "91761"},
+	}}, config.ShipStationConfig{})
+
+	if got := svc.ResolveOrigin("pre_order", ""); got != CodeEast {
+		t.Fatalf("expected east before the change, got %s", got)
+	}
+	if _, err := svc.SetDefault(ctx, CodeWest); err != nil {
+		t.Fatalf("set default: %v", err)
+	}
+	if got := svc.ResolveOrigin("pre_order", ""); got != CodeWest {
+		t.Fatalf("expected west after the change, got %s", got)
+	}
+	if got := svc.ResolveOrigin("pre_order", "east"); got != CodeEast {
+		t.Fatalf("an explicit origin must win over the default, got %s", got)
+	}
+	if got := svc.ResolveOrigin("ship_ready", ""); got != CodeEast {
+		t.Fatalf("ship ready must stay east, got %s", got)
+	}
+}
+
+func TestSetDefault_RejectsIncompleteAddressAndUnknownCode(t *testing.T) {
+	ctx := context.Background()
+	svc := NewService(&mockStore{rows: map[string]Warehouse{
+		CodeEast: {Code: CodeEast, Address1: "1 St", City: "Passaic", State: "NJ", Zip: "07055", IsDefault: true},
+		CodeWest: {Code: CodeWest, City: "Ontario", State: "CA"},
+	}}, config.ShipStationConfig{})
+
+	for _, code := range []string{CodeWest, "north", ""} {
+		if _, err := svc.SetDefault(ctx, code); err == nil {
+			t.Fatalf("expected %q to be rejected", code)
+		}
+	}
+	if got := svc.ResolveOrigin("pre_order", ""); got != CodeEast {
+		t.Fatalf("default must not change after a rejection, got %s", got)
 	}
 }
 

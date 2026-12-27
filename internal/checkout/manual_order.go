@@ -32,10 +32,7 @@ func (s *service) CreateManualOrder(ctx context.Context, req ManualOrderRequest)
 	if len(shipReady) == 0 && len(preOrder) == 0 {
 		return nil, apierror.New(400, "bad_request", "no valid line items")
 	}
-	if err := validateShipTogetherSegments(shipReady, preOrder, req.ShipTogether); err != nil {
-		return nil, err
-	}
-
+	req.ShipTogether = shipTogetherApplies(req.ShipTogether, shipReady)
 	shipReady, preOrder = applyShipTogetherSegments(shipReady, preOrder, req.ShipTogether)
 
 	if len(preOrder) > 0 && strings.TrimSpace(req.ShippingMethod) == "" {
@@ -282,8 +279,7 @@ func (s *service) UpdateDraftOrderItems(ctx context.Context, req UpdateDraftOrde
 		return nil, apierror.New(400, "bad_request", "no valid line items")
 	}
 
-	shipTogether := draftAttr(draft.CustomAttributes, "ship_together") == "true" &&
-		len(shipReady) > 0 && len(preOrder) > 0
+	shipTogether := shipTogetherApplies(draftAttr(draft.CustomAttributes, "ship_together") == "true", shipReady)
 	shipReady, preOrder = applyShipTogetherSegments(shipReady, preOrder, shipTogether)
 
 	shippingMethod := strings.TrimSpace(req.ShippingMethod)
@@ -355,6 +351,8 @@ func (s *service) UpdateDraftOrderItems(ctx context.Context, req UpdateDraftOrde
 			if s.warehouseResolver != nil {
 				preOrderOrigin = s.warehouseResolver.ResolveOrigin("pre_order", origin)
 			}
+			// A draft that had no pre-order lines has no origin yet; store the one rated here.
+			draftInput.CustomAttributes = upsertDraftAttr(draftInput.CustomAttributes, "preorder_warehouse_origin", preOrderOrigin)
 			if matched := s.matchShippingRate(rates, shippingMethod, preOrderOrigin); matched != nil {
 				draftInput.CustomAttributes = upsertDraftAttr(draftInput.CustomAttributes, "preorder_shipping_estimate", matched.Cost)
 				estimate, parseErr := strconv.ParseFloat(matched.Cost, 64)

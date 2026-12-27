@@ -2,6 +2,7 @@ package warehouse
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
 	"sync"
@@ -25,6 +26,7 @@ type Service interface {
 	Resolver
 	List(ctx context.Context) (*WarehouseListResponse, error)
 	Update(ctx context.Context, code string, req UpdateWarehouseRequest) (*WarehouseDTO, error)
+	SetDefault(ctx context.Context, code string) (*WarehouseListResponse, error)
 	Warm(ctx context.Context) error
 	EnsureFromEnv(ctx context.Context, cfg config.ShipStationConfig) error
 }
@@ -53,11 +55,32 @@ func NewService(store Store, envFallback config.ShipStationConfig) Service {
 	}
 }
 
+// ResolveOrigin picks the ship-from warehouse of a cart segment. Pre-orders without an
+// explicit request ship from the default warehouse set in Settings.
 func (s *service) ResolveOrigin(segment, requested string) string {
 	if segment == "ship_ready" {
 		return CodeEast
 	}
+	if strings.TrimSpace(requested) == "" {
+		return s.defaultCode()
+	}
 	return NormalizeCode(requested)
+}
+
+// defaultCode is the warehouse chosen in Settings, or east when none is available.
+func (s *service) defaultCode() string {
+	if err := s.refreshIfStale(context.Background()); err != nil {
+		slog.Warn("failed to refresh warehouses; using the last known default", slog.Any("error", err))
+	}
+
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for code, wh := range s.byCode {
+		if wh.IsDefault {
+			return code
+		}
+	}
+	return CodeEast
 }
 
 func (s *service) GetOrigin(ctx context.Context, code string) (Origin, error) {
@@ -126,6 +149,36 @@ func (s *service) Update(ctx context.Context, code string, req UpdateWarehouseRe
 
 	dto := toDTO(*updated)
 	return &dto, nil
+}
+
+// SetDefault changes the warehouse new pre-orders ship from. Existing orders keep the
+// warehouse stored on their shipment.
+func (s *service) SetDefault(ctx context.Context, code string) (*WarehouseListResponse, error) {
+	code = strings.ToLower(strings.TrimSpace(code))
+	if code != CodeEast && code != CodeWest {
+		return nil, apierror.New(400, "invalid_request", "warehouse code must be east or west")
+	}
+
+	wh, err := s.store.GetByCode(ctx, code)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, apierror.ErrNotFound
+		}
+		return nil, apierror.ErrInternal
+	}
+	if missing := missingAddressFields(*wh); len(missing) > 0 {
+		return nil, apierror.New(400, "warehouse_address_incomplete",
+			"Complete this warehouse's address before making it the default. Missing: "+strings.Join(missing, ", ")+".")
+	}
+
+	if err := s.store.SetDefault(ctx, code); err != nil {
+		slog.ErrorContext(ctx, "failed to set default warehouse", slog.String("code", code), slog.Any("error", err))
+		return nil, apierror.ErrInternal
+	}
+	if err := s.refreshFromDB(ctx); err != nil {
+		return nil, apierror.ErrInternal
+	}
+	return s.List(ctx)
 }
 
 func (s *service) Warm(ctx context.Context) error {
@@ -257,6 +310,22 @@ func envBackfillUpdates(east Warehouse, cfg config.ShipStationConfig) map[string
 
 func isWarehouseEmpty(wh Warehouse) bool {
 	return strings.TrimSpace(wh.Zip) == "" && strings.TrimSpace(wh.Address1) == ""
+}
+
+// missingAddressFields lists what a shipping rate from this warehouse would lack.
+func missingAddressFields(wh Warehouse) []string {
+	var missing []string
+	for _, field := range []struct{ label, value string }{
+		{"street address", wh.Address1},
+		{"city", wh.City},
+		{"state", wh.State},
+		{"ZIP code", wh.Zip},
+	} {
+		if strings.TrimSpace(field.value) == "" {
+			missing = append(missing, field.label)
+		}
+	}
+	return missing
 }
 
 func validateWarehouseUpdate(req UpdateWarehouseRequest) error {

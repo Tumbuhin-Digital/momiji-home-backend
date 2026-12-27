@@ -8,24 +8,13 @@ import (
 	"strings"
 
 	"github.com/tumbuhindigi-sys/momiji-home-backend/internal/cart"
-	"github.com/tumbuhindigi-sys/momiji-home-backend/internal/shared/apierror"
 )
 
-func validateShipTogether(cartRes *cart.CartResponse, shipTogether bool) error {
-	if cartRes == nil {
-		return nil
-	}
-	return validateShipTogetherSegments(cartRes.ShipReady, cartRes.PreOrder, shipTogether)
-}
-
-func validateShipTogetherSegments(shipReady, preOrder []cart.CartItem, shipTogether bool) error {
-	if !shipTogether {
-		return nil
-	}
-	if len(shipReady) == 0 || len(preOrder) == 0 {
-		return apierror.New(400, "bad_request", "ship_together requires a mixed cart with ship ready and pre-order items")
-	}
-	return nil
+// shipTogetherApplies reports whether ship-ready items should be sold as pre-order. Without
+// ship-ready items the option changes nothing, so the cart is an ordinary pre-order: this
+// happens when stock runs out after the customer picked the option.
+func shipTogetherApplies(requested bool, shipReady []cart.CartItem) bool {
+	return requested && len(shipReady) > 0
 }
 
 // applyShipTogetherSegments reclassifies ship-ready items as pre-order when ship_together is on.

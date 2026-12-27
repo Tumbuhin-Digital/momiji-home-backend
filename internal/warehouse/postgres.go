@@ -43,3 +43,25 @@ func (s *PostgresStore) UpdateByCode(ctx context.Context, code string, updates m
 	}
 	return s.GetByCode(ctx, code)
 }
+
+// SetDefault moves the default flag to code. The old flag is cleared first because
+// warehouses_one_default allows a single default row.
+func (s *PostgresStore) SetDefault(ctx context.Context, code string) error {
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		now := time.Now().UTC()
+		if err := tx.Model(&Warehouse{}).
+			Where("is_default = ? AND code <> ?", true, code).
+			Updates(map[string]interface{}{"is_default": false, "updated_at": now}).Error; err != nil {
+			return err
+		}
+		result := tx.Model(&Warehouse{}).Where("code = ?", code).
+			Updates(map[string]interface{}{"is_default": true, "updated_at": now})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return gorm.ErrRecordNotFound
+		}
+		return nil
+	})
+}

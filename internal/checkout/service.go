@@ -90,9 +90,9 @@ func (s *service) InitiateCheckout(ctx context.Context, userID, sessionID *strin
 		return nil, apierror.New(400, "bad_request", "cart is empty")
 	}
 
-	if err := validateShipTogether(cartRes, req.ShipTogether); err != nil {
-		return nil, err
-	}
+	req.ShipTogether = shipTogetherApplies(req.ShipTogether, cartRes.ShipReady)
+	// Customers do not pick the warehouse: pre-orders ship from the default in Settings.
+	req.Origin = ""
 
 	for _, item := range append(cartRes.ShipReady, cartRes.PreOrder...) {
 		if err := s.productService.ValidateVariantActive(ctx, item.VariantID); err != nil {
