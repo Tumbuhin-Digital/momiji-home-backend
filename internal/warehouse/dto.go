@@ -13,6 +13,7 @@ type WarehouseDTO struct {
 	GroundServiceCode      *string `json:"ground_service_code,omitempty"`
 	ShopifyLocationID      *string `json:"shopify_location_id,omitempty"`
 	IsDefault              bool    `json:"is_default"`
+	IsShipReadyDefault     bool    `json:"is_ship_ready_default"`
 }
 
 type WarehouseListResponse struct {
@@ -52,6 +53,8 @@ type LocationListResponse struct {
 
 type SetDefaultWarehouseRequest struct {
 	Code string `json:"code"`
+	// Segment is "pre_order" (also when empty) or "ship_ready".
+	Segment string `json:"segment,omitempty"`
 }
 
 func toDTO(w Warehouse) WarehouseDTO {
@@ -68,5 +71,6 @@ func toDTO(w Warehouse) WarehouseDTO {
 		GroundServiceCode:      w.GroundServiceCode,
 		ShopifyLocationID:      w.ShopifyLocationID,
 		IsDefault:              w.IsDefault,
+		IsShipReadyDefault:     w.IsShipReadyDefault,
 	}
 }

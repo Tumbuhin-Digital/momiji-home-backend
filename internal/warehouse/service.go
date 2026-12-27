@@ -27,7 +27,7 @@ type Service interface {
 	Resolver
 	List(ctx context.Context) (*WarehouseListResponse, error)
 	Update(ctx context.Context, code string, req UpdateWarehouseRequest) (*WarehouseDTO, error)
-	SetDefault(ctx context.Context, code string) (*WarehouseListResponse, error)
+	SetDefault(ctx context.Context, segment, code string) (*WarehouseListResponse, error)
 	ListLocations(ctx context.Context) (*LocationListResponse, error)
 	Warm(ctx context.Context) error
 	EnsureFromEnv(ctx context.Context, cfg config.ShipStationConfig) error
@@ -59,20 +59,21 @@ func NewService(store Store, locations shopify.LocationLister, envFallback confi
 	}
 }
 
-// ResolveOrigin picks the ship-from warehouse of a cart segment. Pre-orders without an
-// explicit request ship from the default warehouse set in Settings.
+// ResolveOrigin picks the ship-from warehouse of a cart segment. Ship-ready items always use
+// the ship-ready warehouse set in Settings; pre-orders use the requested warehouse, or the
+// pre-order default when none is requested.
 func (s *service) ResolveOrigin(segment, requested string) string {
-	if segment == "ship_ready" {
-		return CodeEast
+	if segment == SegmentShipReady {
+		return s.defaultCode(segment)
 	}
 	if strings.TrimSpace(requested) == "" {
-		return s.defaultCode()
+		return s.defaultCode(SegmentPreOrder)
 	}
 	return NormalizeCode(requested)
 }
 
-// defaultCode is the warehouse chosen in Settings, or east when none is available.
-func (s *service) defaultCode() string {
+// defaultCode is the segment's warehouse chosen in Settings, or east when none is available.
+func (s *service) defaultCode(segment string) string {
 	if err := s.refreshIfStale(context.Background()); err != nil {
 		slog.Warn("failed to refresh warehouses; using the last known default", slog.Any("error", err))
 	}
@@ -80,7 +81,11 @@ func (s *service) defaultCode() string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	for code, wh := range s.byCode {
-		if wh.IsDefault {
+		isDefault := wh.IsDefault
+		if segment == SegmentShipReady {
+			isDefault = wh.IsShipReadyDefault
+		}
+		if isDefault {
 			return code
 		}
 	}
@@ -204,9 +209,15 @@ func (s *service) ListLocations(ctx context.Context) (*LocationListResponse, err
 	return &LocationListResponse{Locations: out}, nil
 }
 
-// SetDefault changes the warehouse new pre-orders ship from. Existing orders keep the
-// warehouse stored on their shipment.
-func (s *service) SetDefault(ctx context.Context, code string) (*WarehouseListResponse, error) {
+// SetDefault changes the warehouse new orders of a segment ship from. Existing orders keep
+// the warehouse and shipping price they were created with.
+func (s *service) SetDefault(ctx context.Context, segment, code string) (*WarehouseListResponse, error) {
+	if segment == "" {
+		segment = SegmentPreOrder
+	}
+	if segment != SegmentPreOrder && segment != SegmentShipReady {
+		return nil, apierror.New(400, "invalid_request", "segment must be pre_order or ship_ready")
+	}
 	code = strings.ToLower(strings.TrimSpace(code))
 	if code != CodeEast && code != CodeWest {
 		return nil, apierror.New(400, "invalid_request", "warehouse code must be east or west")
@@ -224,8 +235,8 @@ func (s *service) SetDefault(ctx context.Context, code string) (*WarehouseListRe
 			"Complete this warehouse's address before making it the default. Missing: "+strings.Join(missing, ", ")+".")
 	}
 
-	if err := s.store.SetDefault(ctx, code); err != nil {
-		slog.ErrorContext(ctx, "failed to set default warehouse", slog.String("code", code), slog.Any("error", err))
+	if err := s.store.SetDefault(ctx, segment, code); err != nil {
+		slog.ErrorContext(ctx, "failed to set default warehouse", slog.String("segment", segment), slog.String("code", code), slog.Any("error", err))
 		return nil, apierror.ErrInternal
 	}
 	if err := s.refreshFromDB(ctx); err != nil {

@@ -57,7 +57,7 @@ func (h *Handler) ListLocations(c *fiber.Ctx) error {
 }
 
 // SetDefaultWarehouse godoc
-// @Summary Set the warehouse new pre-orders ship from
+// @Summary Set the warehouse new pre-orders or ship-ready orders ship from
 // @Tags Settings
 // @Accept json
 // @Produce json
@@ -71,7 +71,7 @@ func (h *Handler) SetDefaultWarehouse(c *fiber.Ctx) error {
 		return response.Error(c, apierror.ErrBadRequest)
 	}
 
-	res, err := h.service.SetDefault(c.Context(), req.Code)
+	res, err := h.service.SetDefault(c.Context(), req.Segment, req.Code)
 	if err != nil {
 		return response.Error(c, err)
 	}

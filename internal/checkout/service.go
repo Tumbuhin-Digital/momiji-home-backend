@@ -310,7 +310,7 @@ func (s *service) InitiateCheckout(ctx context.Context, userID, sessionID *strin
 				slog.WarnContext(ctx, "no ship ready shipping rates returned",
 					slog.String("checkout_reference", checkoutRef))
 			} else {
-				matchedRate := s.matchShippingRate(rates, req.ShippingMethod, warehouse.CodeEast)
+				matchedRate := s.matchShippingRate(rates, req.ShippingMethod, s.shipReadyOrigin())
 				if matchedRate != nil {
 					draftInput.ShippingLine = shopify.NewShippingLineInput(
 						matchedRate.Label,
@@ -623,6 +623,14 @@ func (s *service) groundServiceCode(originCode string) string {
 		return s.shipstationCfg.GroundServiceCode
 	}
 	return "ups_ground"
+}
+
+// shipReadyOrigin is the warehouse ship-ready items are rated from.
+func (s *service) shipReadyOrigin() string {
+	if s.warehouseResolver == nil {
+		return warehouse.CodeEast
+	}
+	return s.warehouseResolver.ResolveOrigin(warehouse.SegmentShipReady, "")
 }
 
 func (s *service) matchShippingRate(rates []ShippingRateDTO, shippingMethod, originCode string) *ShippingRateDTO {

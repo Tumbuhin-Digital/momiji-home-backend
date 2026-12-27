@@ -56,9 +56,13 @@ func (m *mockStore) UpdateByCode(ctx context.Context, code string, updates map[s
 	return &row, nil
 }
 
-func (m *mockStore) SetDefault(ctx context.Context, code string) error {
+func (m *mockStore) SetDefault(ctx context.Context, segment, code string) error {
 	for k, row := range m.rows {
-		row.IsDefault = k == code
+		if segment == SegmentShipReady {
+			row.IsShipReadyDefault = k == code
+		} else {
+			row.IsDefault = k == code
+		}
 		m.rows[k] = row
 	}
 	return nil
@@ -72,7 +76,7 @@ type errRecordNotFound struct{}
 
 func (errRecordNotFound) Error() string { return "record not found" }
 
-func TestResolveOriginShipReadyAlwaysEast(t *testing.T) {
+func TestResolveOriginShipReadyFallsBackToEast(t *testing.T) {
 	svc := NewService(&mockStore{rows: map[string]Warehouse{}}, nil, config.ShipStationConfig{})
 	if got := svc.ResolveOrigin("ship_ready", "west"); got != CodeEast {
 		t.Fatalf("expected east, got %s", got)
@@ -99,7 +103,7 @@ func TestSetDefault_AppliesToOrdersWithoutExplicitOrigin(t *testing.T) {
 	if got := svc.ResolveOrigin("pre_order", ""); got != CodeEast {
 		t.Fatalf("expected east before the change, got %s", got)
 	}
-	if _, err := svc.SetDefault(ctx, CodeWest); err != nil {
+	if _, err := svc.SetDefault(ctx, "", CodeWest); err != nil {
 		t.Fatalf("set default: %v", err)
 	}
 	if got := svc.ResolveOrigin("pre_order", ""); got != CodeWest {
@@ -111,6 +115,22 @@ func TestSetDefault_AppliesToOrdersWithoutExplicitOrigin(t *testing.T) {
 	if got := svc.ResolveOrigin("ship_ready", ""); got != CodeEast {
 		t.Fatalf("ship ready must stay east, got %s", got)
 	}
+
+	if _, err := svc.SetDefault(ctx, SegmentPreOrder, CodeEast); err != nil {
+		t.Fatalf("set default: %v", err)
+	}
+	if _, err := svc.SetDefault(ctx, SegmentShipReady, CodeWest); err != nil {
+		t.Fatalf("set ship-ready default: %v", err)
+	}
+	if got := svc.ResolveOrigin("ship_ready", "east"); got != CodeWest {
+		t.Fatalf("ship ready must follow its own setting, got %s", got)
+	}
+	if got := svc.ResolveOrigin("pre_order", ""); got != CodeEast {
+		t.Fatalf("the pre-order default must not move with ship ready, got %s", got)
+	}
+	if _, err := svc.SetDefault(ctx, "other", CodeWest); err == nil {
+		t.Fatal("expected an unknown segment to be rejected")
+	}
 }
 
 func TestSetDefault_RejectsIncompleteAddressAndUnknownCode(t *testing.T) {
@@ -121,7 +141,7 @@ func TestSetDefault_RejectsIncompleteAddressAndUnknownCode(t *testing.T) {
 	}}, nil, config.ShipStationConfig{})
 
 	for _, code := range []string{CodeWest, "north", ""} {
-		if _, err := svc.SetDefault(ctx, code); err == nil {
+		if _, err := svc.SetDefault(ctx, SegmentPreOrder, code); err == nil {
 			t.Fatalf("expected %q to be rejected", code)
 		}
 	}

@@ -44,18 +44,22 @@ func (s *PostgresStore) UpdateByCode(ctx context.Context, code string, updates m
 	return s.GetByCode(ctx, code)
 }
 
-// SetDefault moves the default flag to code. The old flag is cleared first because
-// warehouses_one_default allows a single default row.
-func (s *PostgresStore) SetDefault(ctx context.Context, code string) error {
+// SetDefault moves the segment's default flag to code. The old flag is cleared first because
+// a unique index allows a single default row per segment.
+func (s *PostgresStore) SetDefault(ctx context.Context, segment, code string) error {
+	column := "is_default"
+	if segment == SegmentShipReady {
+		column = "is_ship_ready_default"
+	}
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		now := time.Now().UTC()
 		if err := tx.Model(&Warehouse{}).
-			Where("is_default = ? AND code <> ?", true, code).
-			Updates(map[string]interface{}{"is_default": false, "updated_at": now}).Error; err != nil {
+			Where(column+" = ? AND code <> ?", true, code).
+			Updates(map[string]interface{}{column: false, "updated_at": now}).Error; err != nil {
 			return err
 		}
 		result := tx.Model(&Warehouse{}).Where("code = ?", code).
-			Updates(map[string]interface{}{"is_default": true, "updated_at": now})
+			Updates(map[string]interface{}{column: true, "updated_at": now})
 		if result.Error != nil {
 			return result.Error
 		}

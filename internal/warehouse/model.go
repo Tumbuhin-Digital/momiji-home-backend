@@ -5,6 +5,9 @@ import "time"
 const (
 	CodeEast = "east"
 	CodeWest = "west"
+
+	SegmentPreOrder  = "pre_order"
+	SegmentShipReady = "ship_ready"
 )
 
 type Warehouse struct {
@@ -20,7 +23,8 @@ type Warehouse struct {
 	ShipstationWarehouseID *string   `gorm:"column:shipstation_warehouse_id"`
 	GroundServiceCode      *string   `gorm:"column:ground_service_code"`
 	ShopifyLocationID      *string   `gorm:"column:shopify_location_id"`
-	IsDefault              bool      `gorm:"column:is_default;not null"`
+	IsDefault              bool      `gorm:"column:is_default;not null"` // pre-order and ship-later orders
+	IsShipReadyDefault     bool      `gorm:"column:is_ship_ready_default;not null"`
 	CreatedAt              time.Time `gorm:"column:created_at"`
 	UpdatedAt              time.Time `gorm:"column:updated_at"`
 }

@@ -175,7 +175,7 @@ func (s *service) CreateManualOrder(ctx context.Context, req ManualOrderRequest)
 				slog.String("checkout_reference", checkoutRef),
 				slog.Any("error", rateErr))
 			return nil, rateErr
-		} else if matched := s.matchShippingRate(rates, req.ShippingMethod, warehouse.CodeEast); matched != nil {
+		} else if matched := s.matchShippingRate(rates, req.ShippingMethod, s.shipReadyOrigin()); matched != nil {
 			draftInput.ShippingLine = shopify.NewShippingLineInput(matched.Label, matched.Cost, "USD")
 		}
 	}
@@ -330,7 +330,7 @@ func (s *service) UpdateDraftOrderItems(ctx context.Context, req UpdateDraftOrde
 				slog.String("draft_order_id", draftID),
 				slog.Any("error", rateErr))
 			return nil, rateErr
-		} else if matched := s.matchShippingRate(rates, shippingMethod, warehouse.CodeEast); matched != nil {
+		} else if matched := s.matchShippingRate(rates, shippingMethod, s.shipReadyOrigin()); matched != nil {
 			draftInput.ShippingLine = shopify.NewShippingLineInput(matched.Label, matched.Cost, "USD")
 		}
 	}
