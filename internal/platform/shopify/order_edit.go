@@ -3,6 +3,7 @@ package shopify
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -195,6 +196,19 @@ func (n *calculatedTotalsNode) toTotals() (*CalculatedOrderTotals, error) {
 type userErrorNode struct {
 	Field   []string `json:"field"`
 	Message string   `json:"message"`
+}
+
+// ErrNotStockedAtLocation reports a product that Shopify does not keep at the requested
+// location, not even with zero stock.
+var ErrNotStockedAtLocation = errors.New("product is not stocked at this location")
+
+// notStockedError marks Shopify's "This variant is not stocked at this location." Shopify
+// gives no error code for it, so the message is all there is to recognise it by.
+func notStockedError(err error) error {
+	if err != nil && strings.Contains(strings.ToLower(err.Error()), "not stocked at this location") {
+		return fmt.Errorf("%w: %v", ErrNotStockedAtLocation, err)
+	}
+	return err
 }
 
 func firstUserError(op string, errs []userErrorNode) error {
@@ -395,7 +409,7 @@ func (c *clientImpl) AddOrderEditVariant(ctx context.Context, calculatedOrderID,
 	if err := c.runAdminGraphQL(ctx, "order edit add variant", query, vars, &data); err != nil {
 		return nil, nil, err
 	}
-	if err := firstUserError("order edit add variant", data.OrderEditAddVariant.UserErrors); err != nil {
+	if err := notStockedError(firstUserError("order edit add variant", data.OrderEditAddVariant.UserErrors)); err != nil {
 		return nil, nil, err
 	}
 	line := data.OrderEditAddVariant.CalculatedLineItem.toLine()

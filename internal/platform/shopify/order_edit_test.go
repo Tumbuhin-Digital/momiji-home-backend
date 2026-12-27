@@ -3,6 +3,7 @@ package shopify
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -179,6 +180,14 @@ func TestGIDNumericID(t *testing.T) {
 	}
 	if LineItemGID(0) != "" || LineItemGID(21) != "gid://shopify/LineItem/21" {
 		t.Fatal("unexpected LineItemGID output")
+	}
+}
+
+func TestAddOrderEditVariantRecognisesMissingLocation(t *testing.T) {
+	client, _ := cannedClient(t, map[string]string{"orderEditAddVariant": `{"data":{"orderEditAddVariant":{"calculatedLineItem":null,"calculatedOrder":null,"userErrors":[{"field":["variantId"],"message":"This variant is not stocked at this location."}]}}}`})
+	_, _, err := client.AddOrderEditVariant(context.Background(), "gid://shopify/CalculatedOrder/1", "gid://shopify/ProductVariant/1", "gid://shopify/Location/1", 1)
+	if !errors.Is(err, ErrNotStockedAtLocation) {
+		t.Fatalf("expected ErrNotStockedAtLocation, got %v", err)
 	}
 }
 

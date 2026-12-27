@@ -2,6 +2,7 @@ package order
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -19,7 +20,7 @@ import (
 // docs/prd/pre-order-revisi-satu-order.md.
 
 // OrderEditBalanceConfig switches new pre-order balances from draft invoices to order edits.
-// Stock for the added product lines is checked and taken at Shopify's default location.
+// Stock for the added product lines is checked and taken at the location of the group's warehouse.
 type OrderEditBalanceConfig struct {
 	Enabled bool
 }
@@ -128,7 +129,7 @@ func (s *service) requestSecondPaymentByOrderEdit(ctx context.Context, userID st
 		slog.WarnContext(ctx, "balance edit: upfront shipping line not found at the prepaid amount; keeping it",
 			"order_id", o.ID, "shipment_id", sh.ID, "prepaid", foldDeposit)
 	}
-	totals, err := s.applyBalanceEdit(ctx, calc.ID, editPlan, locationID)
+	totals, err := s.applyBalanceEdit(ctx, calc.ID, editPlan, location)
 	if err != nil {
 		return nil, err
 	}
@@ -348,7 +349,7 @@ func (s *service) allowOverselling(ctx context.Context, shipmentID string, addit
 
 // applyBalanceEdit stages the planned changes in an edit session and returns what the
 // customer would owe. Nothing is committed here.
-func (s *service) applyBalanceEdit(ctx context.Context, calculatedOrderID string, plan *balanceEditPlan, locationID string) (*shopify.CalculatedOrderTotals, error) {
+func (s *service) applyBalanceEdit(ctx context.Context, calculatedOrderID string, plan *balanceEditPlan, location *shopify.LocationRef) (*shopify.CalculatedOrderTotals, error) {
 	var totals *shopify.CalculatedOrderTotals
 	for _, r := range plan.Reductions {
 		t, err := s.orderEditor.SetOrderEditQuantity(ctx, calculatedOrderID, r.CalculatedLineID, r.NewQuantity)
@@ -361,9 +362,13 @@ func (s *service) applyBalanceEdit(ctx context.Context, calculatedOrderID string
 
 	var aboveCatalog []string
 	for _, add := range plan.Additions {
-		line, t, err := s.orderEditor.AddOrderEditVariant(ctx, calculatedOrderID, add.ShopifyVariantID, locationID, add.Units)
+		line, t, err := s.orderEditor.AddOrderEditVariant(ctx, calculatedOrderID, add.ShopifyVariantID, location.ID, add.Units)
 		if err != nil {
-			slog.ErrorContext(ctx, "balance edit: adding product failed", "variant", add.ShopifyVariantID, "error", err)
+			slog.ErrorContext(ctx, "balance edit: adding product failed", "variant", add.ShopifyVariantID, "location", location.ID, "error", err)
+			if errors.Is(err, shopify.ErrNotStockedAtLocation) {
+				return nil, errBalanceEdit("not_stocked_at_location",
+					fmt.Sprintf("%s is not stocked at %s in Shopify. Add that location to the product's inventory in Shopify, then request the balance again. Nothing was changed.", add.Title, location.Name))
+			}
 			return nil, errShopifyOrderEdit()
 		}
 		totals = t

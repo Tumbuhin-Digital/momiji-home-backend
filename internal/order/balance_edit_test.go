@@ -10,6 +10,7 @@ import (
 
 	"github.com/tumbuhindigi-sys/momiji-home-backend/internal/customer"
 	"github.com/tumbuhindigi-sys/momiji-home-backend/internal/platform/shopify"
+	"github.com/tumbuhindigi-sys/momiji-home-backend/internal/shared/apierror"
 	"github.com/tumbuhindigi-sys/momiji-home-backend/internal/warehouse"
 )
 
@@ -24,6 +25,7 @@ type fakeOrderEditor struct {
 	inventory  map[string]shopify.InventoryAtLocation
 	primary    *shopify.LocationRef
 	primaryErr error
+	notStocked bool // the product is not kept at the requested location
 
 	// variant -> "Sell when out of stock" setting, changed by SetVariantsInventoryPolicy
 	policies     map[string]shopify.VariantInventoryPolicy
@@ -83,6 +85,9 @@ func (e *fakeOrderEditor) SetOrderEditQuantity(_ context.Context, _ string, line
 
 func (e *fakeOrderEditor) AddOrderEditVariant(_ context.Context, _ string, variantID, locationID string, qty int) (*shopify.CalculatedLineItem, *shopify.CalculatedOrderTotals, error) {
 	e.addLocation = locationID
+	if e.notStocked {
+		return nil, nil, fmt.Errorf("%w: shopify says so", shopify.ErrNotStockedAtLocation)
+	}
 	price, ok := e.catalog[variantID]
 	if !ok {
 		return nil, nil, fmt.Errorf("unknown variant %s", variantID)
@@ -341,6 +346,23 @@ func TestRequestSecondPaymentByOrderEdit_TakesStockAtTheGroupsWarehouse(t *testi
 				t.Fatalf("expected %s for stock and lines, got %s / %s", want, editor.stockLocation, editor.addLocation)
 			}
 		})
+	}
+}
+
+func TestRequestSecondPaymentByOrderEdit_ExplainsProductMissingAtLocation(t *testing.T) {
+	store, editor, svc := balanceEditFixture()
+	editor.notStocked = true
+
+	_, err := svc.RequestSecondPayment(context.Background(), "", "order-1", RequestSecondPaymentRequest{})
+	var appErr *apierror.AppError
+	if !errors.As(err, &appErr) || appErr.Code != "not_stocked_at_location" {
+		t.Fatalf("expected not_stocked_at_location, got %v", err)
+	}
+	if !strings.Contains(appErr.Message, "After the Rain Shelf") || !strings.Contains(appErr.Message, "Manymoons") {
+		t.Fatalf("the message must name the product and the location, got %q", appErr.Message)
+	}
+	if editor.commits != 0 || store.shipment.BalanceMethod != nil || store.shipment.InvoiceSentAt != nil {
+		t.Fatal("nothing may be billed or claimed")
 	}
 }
 
