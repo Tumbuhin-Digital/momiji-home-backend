@@ -65,6 +65,7 @@ type CalculatedShippingLine struct {
 type OrderBalanceState struct {
 	ID                   string
 	FinancialStatus      string
+	Cancelled            bool
 	Outstanding          float64
 	PaymentCollectionURL string
 	LineItems            []OrderLineState
@@ -256,6 +257,7 @@ func (c *clientImpl) GetOrderBalanceState(ctx context.Context, orderID string) (
 		query OrderBalanceState($id: ID!) {
 		  order(id: $id) {
 		    id
+		    cancelledAt
 		    displayFinancialStatus
 		    totalOutstandingSet { shopMoney { amount } }
 		    paymentCollectionDetails { additionalPaymentCollectionUrl }
@@ -266,6 +268,7 @@ func (c *clientImpl) GetOrderBalanceState(ctx context.Context, orderID string) (
 	var data struct {
 		Order *struct {
 			ID                       string    `json:"id"`
+			CancelledAt              *string   `json:"cancelledAt"`
 			DisplayFinancialStatus   string    `json:"displayFinancialStatus"`
 			TotalOutstandingSet      moneyNode `json:"totalOutstandingSet"`
 			PaymentCollectionDetails struct {
@@ -299,6 +302,7 @@ func (c *clientImpl) GetOrderBalanceState(ctx context.Context, orderID string) (
 	o := data.Order
 	state := &OrderBalanceState{
 		ID:                   o.ID,
+		Cancelled:            o.CancelledAt != nil && *o.CancelledAt != "",
 		FinancialStatus:      o.DisplayFinancialStatus,
 		Outstanding:          o.TotalOutstandingSet.value(),
 		PaymentCollectionURL: strings.TrimSpace(o.PaymentCollectionDetails.AdditionalPaymentCollectionURL),

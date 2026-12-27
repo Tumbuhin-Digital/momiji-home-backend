@@ -152,6 +152,28 @@ func TestReconcileOrderEditBalance_PaidDepositOrderSettlesTheGroup(t *testing.T)
 	}
 }
 
+func TestReconcileOrderEditBalance_OrderCancelledInShopifyIsNotPaid(t *testing.T) {
+	store, _, editor, svc := balanceReconcileFixture(0)
+	editor.state.Cancelled = true
+	if err := svc.ReconcileOrderEditBalance(context.Background(), store.order); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(store.paid) != 0 {
+		t.Fatalf("a cancelled order owes nothing but was not paid, got %v", store.paid)
+	}
+}
+
+func TestReconcileOrderEditBalance_PaymentDoesNotReviveCancelledPreOrder(t *testing.T) {
+	store, preorderStore, _, svc := balanceReconcileFixture(0)
+	store.order.Items[0].ItemStatus = "cancelled"
+	if err := svc.ReconcileOrderEditBalance(context.Background(), store.order); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got := store.order.Items[0].ItemStatus; got != "cancelled" || preorderStore.settlements["line-1"].Status != "invoiced" {
+		t.Fatalf("the pre-order must stay cancelled, got %s / %s", got, preorderStore.settlements["line-1"].Status)
+	}
+}
+
 func TestReconcileOrderEditBalance_UnpaidBalanceChangesNothing(t *testing.T) {
 	store, preorderStore, editor, svc := balanceReconcileFixture(611.56)
 

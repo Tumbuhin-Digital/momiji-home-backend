@@ -258,7 +258,7 @@ func (s *service) finalizePaidCheckoutOrder(ctx context.Context, o *order.Order,
 
 	if s.batchService != nil {
 		for _, item := range o.Items {
-			if item.Type != "pre_order" {
+			if item.Type != "pre_order" || item.ItemStatus == "cancelled" {
 				continue
 			}
 			if _, err := s.batchService.AllocateToBatch(ctx, item.ShopifyVariantID, item.Quantity, preorderbatch.AllocationRef{
@@ -463,8 +463,10 @@ func (s *service) HandleOrderPaid(ctx context.Context, payload ShopifyOrderWebho
 		slog.InfoContext(ctx, "Reconciling existing Shopify order webhook",
 			slog.String("shopify_order_id", shopifyOrderIDStr),
 			slog.String("order_id", existingOrder.ID))
-		if err := s.finalizePaidCheckoutOrder(ctx, existingOrder, meta); err != nil {
-			return err
+		if existingOrder.AggregateStatus != "cancelled" {
+			if err := s.finalizePaidCheckoutOrder(ctx, existingOrder, meta); err != nil {
+				return err
+			}
 		}
 		// A deposit order whose balance was billed by an edit becomes paid again here.
 		if err := s.ReconcileOrderEditBalance(ctx, existingOrder); err != nil {
@@ -858,6 +860,15 @@ func (s *service) fulfillBalanceOrder(ctx context.Context, shopifyOrderID string
 }
 
 func (s *service) handleSettlementOnlyPayment(ctx context.Context, orderID string) error {
+	// A payment must not bring a cancelled pre-order back to life.
+	if o, err := s.orderStore.GetOrder(ctx, orderID, ""); err != nil {
+		return err
+	} else if order.PreOrderCancelled(o) {
+		slog.ErrorContext(ctx, "payment received for a cancelled pre-order; refund it in Shopify",
+			slog.String("order_id", orderID))
+		return nil
+	}
+
 	// Group invoices: when every invoiced shipment for this order is paid, mark settlements paid.
 	if err := s.cascadeGroupShipmentPayments(ctx, orderID); err != nil {
 		return err

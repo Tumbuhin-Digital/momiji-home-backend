@@ -899,6 +899,12 @@ func (s *service) CancelOrder(ctx context.Context, userID, orderID, fulfillmentT
 		return apierror.ErrNotFound
 	}
 
+	if fulfillmentType == "pre_order" {
+		if err := s.requireBalanceCancelledInShopify(ctx, o); err != nil {
+			return err
+		}
+	}
+
 	// Update the item status for the specifically cancelled type
 	if err := s.store.UpdateItemStatusByType(ctx, orderID, fulfillmentType, "cancelled"); err != nil {
 		return apierror.ErrInternal

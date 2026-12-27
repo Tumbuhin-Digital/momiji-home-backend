@@ -623,6 +623,9 @@ func (s *service) prepareGroupSecondPayment(ctx context.Context, userID, orderID
 	if o == nil {
 		return nil, apierror.ErrNotFound
 	}
+	if PreOrderCancelled(o) {
+		return nil, apierror.New(http.StatusConflict, "order_cancelled", "This pre-order is cancelled; its second payment can no longer be requested")
+	}
 
 	batchID := normalizeBatchIDPtr(req.BatchID)
 	groupItems, err := s.resolveGroupSlices(ctx, o, batchID)

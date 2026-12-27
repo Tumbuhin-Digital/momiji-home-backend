@@ -57,7 +57,8 @@ func (s *service) ReconcileOrderEditBalance(ctx context.Context, o *order.Order)
 	if err != nil {
 		return err
 	}
-	if state.Outstanding > balancePaidTolerance {
+	// A cancelled order owes nothing either, but nobody paid it.
+	if state.Cancelled || state.Outstanding > balancePaidTolerance {
 		return nil
 	}
 
