@@ -19,6 +19,7 @@ type Warehouse struct {
 	Country                string    `gorm:"column:country;not null"`
 	ShipstationWarehouseID *string   `gorm:"column:shipstation_warehouse_id"`
 	GroundServiceCode      *string   `gorm:"column:ground_service_code"`
+	ShopifyLocationID      *string   `gorm:"column:shopify_location_id"`
 	IsDefault              bool      `gorm:"column:is_default;not null"`
 	CreatedAt              time.Time `gorm:"column:created_at"`
 	UpdatedAt              time.Time `gorm:"column:updated_at"`
@@ -39,12 +40,18 @@ type Origin struct {
 	Zip               string
 	Country           string
 	GroundServiceCode string
+	// ShopifyLocationID is where this warehouse's stock lives in Shopify; empty = not connected.
+	ShopifyLocationID string
 }
 
 func (w Warehouse) ToOrigin(globalGroundCode string) Origin {
 	ground := globalGroundCode
 	if w.GroundServiceCode != nil && *w.GroundServiceCode != "" {
 		ground = *w.GroundServiceCode
+	}
+	locationID := ""
+	if w.ShopifyLocationID != nil {
+		locationID = *w.ShopifyLocationID
 	}
 	country := w.Country
 	if country == "" {
@@ -60,5 +67,6 @@ func (w Warehouse) ToOrigin(globalGroundCode string) Origin {
 		Zip:               w.Zip,
 		Country:           country,
 		GroundServiceCode: ground,
+		ShopifyLocationID: locationID,
 	}
 }

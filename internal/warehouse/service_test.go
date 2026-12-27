@@ -46,6 +46,8 @@ func (m *mockStore) UpdateByCode(ctx context.Context, code string, updates map[s
 			row.State = v.(string)
 		case "zip":
 			row.Zip = v.(string)
+		case "shopify_location_id":
+			row.ShopifyLocationID = v.(*string)
 		case "country":
 			row.Country = v.(string)
 		}
@@ -71,14 +73,14 @@ type errRecordNotFound struct{}
 func (errRecordNotFound) Error() string { return "record not found" }
 
 func TestResolveOriginShipReadyAlwaysEast(t *testing.T) {
-	svc := NewService(&mockStore{rows: map[string]Warehouse{}}, config.ShipStationConfig{})
+	svc := NewService(&mockStore{rows: map[string]Warehouse{}}, nil, config.ShipStationConfig{})
 	if got := svc.ResolveOrigin("ship_ready", "west"); got != CodeEast {
 		t.Fatalf("expected east, got %s", got)
 	}
 }
 
 func TestResolveOriginPreOrderUsesRequested(t *testing.T) {
-	svc := NewService(&mockStore{rows: map[string]Warehouse{}}, config.ShipStationConfig{})
+	svc := NewService(&mockStore{rows: map[string]Warehouse{}}, nil, config.ShipStationConfig{})
 	if got := svc.ResolveOrigin("pre_order", "west"); got != CodeWest {
 		t.Fatalf("expected west, got %s", got)
 	}
@@ -92,7 +94,7 @@ func TestSetDefault_AppliesToOrdersWithoutExplicitOrigin(t *testing.T) {
 	svc := NewService(&mockStore{rows: map[string]Warehouse{
 		CodeEast: {Code: CodeEast, Address1: "1 St", City: "Passaic", State: "NJ", Zip: "07055", IsDefault: true},
 		CodeWest: {Code: CodeWest, Address1: "2 St", City: "Ontario", State: "CA", Zip: "91761"},
-	}}, config.ShipStationConfig{})
+	}}, nil, config.ShipStationConfig{})
 
 	if got := svc.ResolveOrigin("pre_order", ""); got != CodeEast {
 		t.Fatalf("expected east before the change, got %s", got)
@@ -116,7 +118,7 @@ func TestSetDefault_RejectsIncompleteAddressAndUnknownCode(t *testing.T) {
 	svc := NewService(&mockStore{rows: map[string]Warehouse{
 		CodeEast: {Code: CodeEast, Address1: "1 St", City: "Passaic", State: "NJ", Zip: "07055", IsDefault: true},
 		CodeWest: {Code: CodeWest, City: "Ontario", State: "CA"},
-	}}, config.ShipStationConfig{})
+	}}, nil, config.ShipStationConfig{})
 
 	for _, code := range []string{CodeWest, "north", ""} {
 		if _, err := svc.SetDefault(ctx, code); err == nil {
@@ -142,7 +144,7 @@ func TestGetOriginUsesCacheNotStoreOnSecondCall(t *testing.T) {
 			},
 		},
 	}
-	svc := NewService(store, config.ShipStationConfig{GroundServiceCode: "ups_ground"})
+	svc := NewService(store, nil, config.ShipStationConfig{GroundServiceCode: "ups_ground"})
 	if err := svc.Warm(context.Background()); err != nil {
 		t.Fatalf("warm: %v", err)
 	}
@@ -171,7 +173,7 @@ func TestUpdateInvalidatesCache(t *testing.T) {
 			CodeEast: {Code: CodeEast, Name: "Old", Address1: "1 St", City: "Passaic", State: "NJ", Zip: "07055", Country: "US"},
 		},
 	}
-	svc := NewService(store, config.ShipStationConfig{})
+	svc := NewService(store, nil, config.ShipStationConfig{})
 	_ = svc.Warm(context.Background())
 
 	_, err := svc.Update(context.Background(), CodeEast, UpdateWarehouseRequest{
@@ -197,7 +199,7 @@ func TestUpdateInvalidatesCache(t *testing.T) {
 }
 
 func TestGetOriginFallsBackToEnv(t *testing.T) {
-	svc := NewService(&mockStore{rows: map[string]Warehouse{}}, config.ShipStationConfig{
+	svc := NewService(&mockStore{rows: map[string]Warehouse{}}, nil, config.ShipStationConfig{
 		WarehouseName:     "Env Warehouse",
 		WarehouseAddress1: "Env St",
 		WarehouseCity:     "Passaic",
@@ -214,5 +216,48 @@ func TestGetOriginFallsBackToEnv(t *testing.T) {
 	}
 	if origin.Address1 != "Env St" {
 		t.Fatalf("expected env fallback, got %+v", origin)
+	}
+}
+
+func TestUpdate_ConnectsShopifyLocation(t *testing.T) {
+	ctx := context.Background()
+	east, west := "gid://shopify/Location/1", "gid://shopify/Location/2"
+	svc := NewService(&mockStore{rows: map[string]Warehouse{
+		CodeEast: {Code: CodeEast, ShopifyLocationID: &east},
+		CodeWest: {Code: CodeWest},
+	}}, nil, config.ShipStationConfig{})
+	req := UpdateWarehouseRequest{Name: "Kentro", Address1: "2 St", City: "Ontario", State: "CA", Zip: "91761"}
+
+	for _, bad := range []string{east, "1234"} {
+		bad := bad
+		req.ShopifyLocationID = &bad
+		if _, err := svc.Update(ctx, CodeWest, req); err == nil {
+			t.Fatalf("expected location %q to be rejected", bad)
+		}
+	}
+
+	locationOf := func() string {
+		origin, err := svc.GetOrigin(ctx, CodeWest)
+		if err != nil {
+			t.Fatalf("get origin: %v", err)
+		}
+		return origin.ShopifyLocationID
+	}
+	update := func(id *string) {
+		t.Helper()
+		req.ShopifyLocationID = id
+		if _, err := svc.Update(ctx, CodeWest, req); err != nil {
+			t.Fatalf("update: %v", err)
+		}
+	}
+	empty := ""
+	if update(&west); locationOf() != west {
+		t.Fatalf("expected %s, got %q", west, locationOf())
+	}
+	if update(nil); locationOf() != west {
+		t.Fatal("a request without the field must keep the connection")
+	}
+	if update(&empty); locationOf() != "" {
+		t.Fatal("an empty value must disconnect")
 	}
 }

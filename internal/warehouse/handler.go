@@ -21,6 +21,7 @@ func (h *Handler) SetupRoutes(router fiber.Router) {
 	group.Use(middleware.Auth(h.jwtSecret))
 	group.Use(middleware.RBAC("admin"))
 	group.Get("/", h.ListWarehouses)
+	group.Get("/locations", h.ListLocations)
 	group.Put("/default", h.SetDefaultWarehouse)
 	group.Patch("/:code", h.UpdateWarehouse)
 }
@@ -38,6 +39,21 @@ func (h *Handler) ListWarehouses(c *fiber.Ctx) error {
 		return response.Error(c, err)
 	}
 	return response.Success(c, fiber.StatusOK, "Warehouses retrieved", res)
+}
+
+// ListLocations godoc
+// @Summary List Shopify locations a warehouse can be connected to
+// @Tags Settings
+// @Produce json
+// @Security BearerAuth
+// @Success 200 {object} response.Envelope{data=LocationListResponse}
+// @Router /settings/warehouses/locations [get]
+func (h *Handler) ListLocations(c *fiber.Ctx) error {
+	res, err := h.service.ListLocations(c.Context())
+	if err != nil {
+		return response.Error(c, err)
+	}
+	return response.Success(c, fiber.StatusOK, "Shopify locations retrieved", res)
 }
 
 // SetDefaultWarehouse godoc

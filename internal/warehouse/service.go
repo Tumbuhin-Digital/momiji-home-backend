@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/tumbuhindigi-sys/momiji-home-backend/internal/config"
+	"github.com/tumbuhindigi-sys/momiji-home-backend/internal/platform/shopify"
 	"github.com/tumbuhindigi-sys/momiji-home-backend/internal/shared/apierror"
 	"gorm.io/gorm"
 )
@@ -27,12 +28,14 @@ type Service interface {
 	List(ctx context.Context) (*WarehouseListResponse, error)
 	Update(ctx context.Context, code string, req UpdateWarehouseRequest) (*WarehouseDTO, error)
 	SetDefault(ctx context.Context, code string) (*WarehouseListResponse, error)
+	ListLocations(ctx context.Context) (*LocationListResponse, error)
 	Warm(ctx context.Context) error
 	EnsureFromEnv(ctx context.Context, cfg config.ShipStationConfig) error
 }
 
 type service struct {
 	store              Store
+	locations          shopify.LocationLister
 	envFallback        config.ShipStationConfig
 	globalGroundCode   string
 	mu                 sync.RWMutex
@@ -41,13 +44,14 @@ type service struct {
 	ttl                time.Duration
 }
 
-func NewService(store Store, envFallback config.ShipStationConfig) Service {
+func NewService(store Store, locations shopify.LocationLister, envFallback config.ShipStationConfig) Service {
 	ground := envFallback.GroundServiceCode
 	if ground == "" {
 		ground = "ups_ground"
 	}
 	return &service{
 		store:            store,
+		locations:        locations,
 		envFallback:      envFallback,
 		globalGroundCode: ground,
 		byCode:           make(map[string]Warehouse),
@@ -135,6 +139,14 @@ func (s *service) Update(ctx context.Context, code string, req UpdateWarehouseRe
 		"ground_service_code":      trimOptionalPtr(req.GroundServiceCode),
 	}
 
+	if req.ShopifyLocationID != nil {
+		locationID := trimOptionalPtr(req.ShopifyLocationID)
+		if err := s.validateLocation(ctx, code, locationID); err != nil {
+			return nil, err
+		}
+		updates["shopify_location_id"] = locationID
+	}
+
 	updated, err := s.store.UpdateByCode(ctx, code, updates)
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
@@ -149,6 +161,47 @@ func (s *service) Update(ctx context.Context, code string, req UpdateWarehouseRe
 
 	dto := toDTO(*updated)
 	return &dto, nil
+}
+
+// validateLocation allows a Shopify location to belong to one warehouse only, because its
+// stock would otherwise be counted for both.
+func (s *service) validateLocation(ctx context.Context, code string, locationID *string) error {
+	if locationID == nil {
+		return nil
+	}
+	if !strings.HasPrefix(*locationID, "gid://shopify/Location/") {
+		return apierror.New(400, "invalid_request", "Unknown Shopify location")
+	}
+	rows, err := s.store.List(ctx)
+	if err != nil {
+		return apierror.ErrInternal
+	}
+	for _, row := range rows {
+		if row.Code != code && row.ShopifyLocationID != nil && *row.ShopifyLocationID == *locationID {
+			return apierror.New(400, "location_in_use", "This Shopify location is already connected to the other warehouse")
+		}
+	}
+	return nil
+}
+
+func (s *service) ListLocations(ctx context.Context) (*LocationListResponse, error) {
+	unavailable := apierror.New(502, "shopify_locations_unavailable", "Shopify locations could not be loaded. Try again.")
+	if s.locations == nil {
+		return nil, unavailable
+	}
+	rows, err := s.locations.ListLocations(ctx)
+	if err != nil {
+		slog.ErrorContext(ctx, "failed to load Shopify locations", slog.Any("error", err))
+		return nil, unavailable
+	}
+	out := make([]LocationDTO, 0, len(rows))
+	for _, l := range rows {
+		out = append(out, LocationDTO{
+			ID: l.ID, Name: l.Name, IsPrimary: l.IsPrimary, Phone: l.Phone,
+			Address1: l.Address1, City: l.City, State: l.State, Zip: l.Zip, Country: l.Country,
+		})
+	}
+	return &LocationListResponse{Locations: out}, nil
 }
 
 // SetDefault changes the warehouse new pre-orders ship from. Existing orders keep the

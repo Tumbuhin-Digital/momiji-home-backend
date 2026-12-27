@@ -11,6 +11,7 @@ type WarehouseDTO struct {
 	Country                string  `json:"country"`
 	ShipstationWarehouseID *string `json:"shipstation_warehouse_id,omitempty"`
 	GroundServiceCode      *string `json:"ground_service_code,omitempty"`
+	ShopifyLocationID      *string `json:"shopify_location_id,omitempty"`
 	IsDefault              bool    `json:"is_default"`
 }
 
@@ -28,6 +29,25 @@ type UpdateWarehouseRequest struct {
 	Country                string  `json:"country"`
 	ShipstationWarehouseID *string `json:"shipstation_warehouse_id"`
 	GroundServiceCode      *string `json:"ground_service_code"`
+	// ShopifyLocationID: omitted = keep the current connection, "" = disconnect.
+	ShopifyLocationID *string `json:"shopify_location_id"`
+}
+
+// LocationDTO is a Shopify location a warehouse can be connected to.
+type LocationDTO struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	IsPrimary bool   `json:"is_primary"`
+	Phone     string `json:"phone"`
+	Address1  string `json:"address1"`
+	City      string `json:"city"`
+	State     string `json:"state"`
+	Zip       string `json:"zip"`
+	Country   string `json:"country"`
+}
+
+type LocationListResponse struct {
+	Locations []LocationDTO `json:"locations"`
 }
 
 type SetDefaultWarehouseRequest struct {
@@ -46,6 +66,7 @@ func toDTO(w Warehouse) WarehouseDTO {
 		Country:                w.Country,
 		ShipstationWarehouseID: w.ShipstationWarehouseID,
 		GroundServiceCode:      w.GroundServiceCode,
+		ShopifyLocationID:      w.ShopifyLocationID,
 		IsDefault:              w.IsDefault,
 	}
 }

@@ -314,8 +314,37 @@ func balanceEditFixture() (*balanceEditStore, *fakeOrderEditor, *service) {
 	return store, editor, svc
 }
 
-// East or west only decides the shipping rate and who ships; the stock is checked and taken
-// at Shopify's default location either way.
+type locationResolver struct {
+	warehouse.Resolver
+	locations map[string]string
+}
+
+func (r locationResolver) GetOrigin(_ context.Context, code string) (warehouse.Origin, error) {
+	return warehouse.Origin{Code: code, Name: code, ShopifyLocationID: r.locations[code]}, nil
+}
+
+func TestRequestSecondPaymentByOrderEdit_TakesStockAtTheGroupsWarehouse(t *testing.T) {
+	resolver := locationResolver{locations: map[string]string{warehouse.CodeWest: "gid://shopify/Location/2"}}
+	for origin, want := range map[string]string{
+		warehouse.CodeWest: "gid://shopify/Location/2",
+		warehouse.CodeEast: testDefaultLocation, // not connected
+	} {
+		t.Run(origin, func(t *testing.T) {
+			store, editor, svc := balanceEditFixture()
+			store.shipment.WarehouseOrigin = origin
+			svc.warehouseResolver = resolver
+
+			if _, err := svc.RequestSecondPayment(context.Background(), "", "order-1", RequestSecondPaymentRequest{}); err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if editor.stockLocation != want || editor.addLocation != want {
+				t.Fatalf("expected %s for stock and lines, got %s / %s", want, editor.stockLocation, editor.addLocation)
+			}
+		})
+	}
+}
+
+// Without connected warehouses the stock is checked and taken at Shopify's default location.
 func TestRequestSecondPaymentByOrderEdit_TakesStockAtTheShopifyDefaultLocation(t *testing.T) {
 	for _, origin := range []string{warehouse.CodeWest, warehouse.CodeEast} {
 		t.Run(origin, func(t *testing.T) {

@@ -182,6 +182,20 @@ func TestGIDNumericID(t *testing.T) {
 	}
 }
 
+func TestListLocationsReadsAddressAndMissingAddress(t *testing.T) {
+	client, _ := cannedClient(t, map[string]string{"includeLegacy: true": `{"data":{"locations":{"nodes":[
+		{"id":"gid://shopify/Location/1","name":"Manymoons","isPrimary":true,"address":{"address1":"90 Dayton Avenue","city":"Passaic","provinceCode":"NJ","zip":"07055","countryCode":"US","phone":"+1201"}},
+		{"id":"gid://shopify/Location/2","name":"Kentro","isPrimary":false,"address":{"address1":null,"city":null,"provinceCode":null,"zip":null,"countryCode":"US","phone":null}}
+	],"pageInfo":{"hasNextPage":false,"endCursor":"x"}}}}`})
+	got, err := client.ListLocations(context.Background())
+	if err != nil || len(got) != 2 {
+		t.Fatalf("expected 2 locations, got %v, %v", got, err)
+	}
+	if !got[0].IsPrimary || got[0].State != "NJ" || got[0].Zip != "07055" || got[1].Address1 != "" {
+		t.Fatalf("unexpected locations: %+v", got)
+	}
+}
+
 func TestGetVariantsInventoryReportsThrottling(t *testing.T) {
 	client, _ := cannedClient(t, map[string]string{"getVariantsInventory": `{"errors":[{"message":"Throttled"}]}`})
 	if _, err := client.GetVariantsInventory(context.Background(), []string{"gid://shopify/ProductVariant/1"}); err == nil {

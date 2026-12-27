@@ -138,7 +138,8 @@ func main() {
 		setter.SetBatchPreviewer(preorderBatchService)
 	}
 	preorderService := preorder.NewPreorderService(preorderStore, orderStore, notificationService, shopifyClient, cfg.App.FrontendURL)
-	warehouseService := warehouse.NewService(warehouseStore, cfg.ShipStation)
+	locationLister, _ := shopifyClient.(shopify.LocationLister)
+	warehouseService := warehouse.NewService(warehouseStore, locationLister, cfg.ShipStation)
 	if err := warehouseService.EnsureFromEnv(context.Background(), cfg.ShipStation); err != nil {
 		log.Warn("Failed to ensure warehouse config from env", slog.Any("error", err))
 	}

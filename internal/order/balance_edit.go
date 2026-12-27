@@ -74,7 +74,7 @@ func (s *service) requestSecondPaymentByOrderEdit(ctx context.Context, userID st
 			"Another pre-order group on this order is still awaiting its balance payment. Request this group once that one is paid.")
 	}
 
-	location, err := s.balanceLocation(ctx)
+	location, err := s.balanceLocation(ctx, sh)
 	if err != nil {
 		return nil, err
 	}
@@ -479,10 +479,20 @@ func (s *service) stockWarnings(ctx context.Context, lines []balanceEditLine, lo
 	return warnings
 }
 
-// balanceLocation is where a balance edit books its stock: Shopify's primary (default)
-// location. The east/west choice made at checkout still decides the shipping rate and the
-// warehouse that physically ships; Shopify keeps the inventory at its default location.
-func (s *service) balanceLocation(ctx context.Context) (*shopify.LocationRef, error) {
+// balanceLocation is where a balance edit books its stock: the Shopify location connected to
+// the warehouse this group ships from. A warehouse that is not connected in Settings falls
+// back to Shopify's primary (default) location.
+func (s *service) balanceLocation(ctx context.Context, sh *PreorderShipment) (*shopify.LocationRef, error) {
+	if s.warehouseResolver != nil {
+		origin, err := s.warehouseResolver.GetOrigin(ctx, resolveWarehouseOrigin(sh))
+		if err != nil {
+			slog.ErrorContext(ctx, "balance edit: loading the group's warehouse failed", "error", err)
+			return nil, apierror.ErrInternal
+		}
+		if origin.ShopifyLocationID != "" {
+			return &shopify.LocationRef{ID: origin.ShopifyLocationID, Name: origin.Name}, nil
+		}
+	}
 	location, err := s.orderEditor.GetPrimaryLocation(ctx)
 	if err != nil {
 		slog.ErrorContext(ctx, "balance edit: loading the Shopify default location failed", "error", err)
@@ -494,7 +504,7 @@ func (s *service) balanceLocation(ctx context.Context) (*shopify.LocationRef, er
 	return location, nil
 }
 
-// moveBalanceLinesToLocation keeps the new product lines at the default location, so the
+// moveBalanceLinesToLocation keeps the new product lines at the group's location, so the
 // stock is taken there and the lines are fulfilled with the app's tracking instead of being
 // routed to another location. Best effort: a failure is logged for a manual move.
 func (s *service) moveBalanceLinesToLocation(ctx context.Context, shopifyOrderID string, lines []PreorderBalanceLine, locationID string) {
@@ -524,7 +534,7 @@ func (s *service) moveBalanceLinesToLocation(ctx context.Context, shopifyOrderID
 			continue
 		}
 		if err := s.orderEditor.MoveFulfillmentOrderLines(ctx, fo.ID, locationID, move); err != nil {
-			slog.ErrorContext(ctx, "balance edit: moving new lines to the default location failed; move them in Shopify",
+			slog.ErrorContext(ctx, "balance edit: moving new lines to the group's location failed; move them in Shopify",
 				"fulfillment_order_id", fo.ID, "from", fo.AssignedLocationName, "error", err)
 		}
 	}
