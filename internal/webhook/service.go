@@ -754,6 +754,8 @@ func (s *service) HandleOrderPaid(ctx context.Context, payload ShopifyOrderWebho
 }
 
 
+// HandleInventoryUpdate refreshes a variant's total stock. The webhook only reports one
+// location, so it is a signal to read the total from Shopify, never the total itself.
 func (s *service) HandleInventoryUpdate(ctx context.Context, payload ShopifyInventoryLevelWebhook) error {
 	// Webhooks send numeric IDs, DB stores GIDs
 	gid := fmt.Sprintf("gid://shopify/InventoryItem/%d", payload.InventoryItemID)
@@ -771,15 +773,26 @@ func (s *service) HandleInventoryUpdate(ctx context.Context, payload ShopifyInve
 		}
 	}
 
-	// Update inventory quantity
-	variant.InventoryQuantity = payload.Available
+	// On failure keep the stored stock and return the error, so Shopify delivers it again.
+	totals, err := s.shopClient.GetVariantsInventory(ctx, []string{variant.ShopifyVariantID})
+	if err != nil {
+		slog.ErrorContext(ctx, "inventory webhook: reading total stock from Shopify failed",
+			slog.String("variant_id", variant.ShopifyVariantID), slog.Any("error", err))
+		return fmt.Errorf("failed to read total inventory: %w", err)
+	}
+	total, ok := totals[variant.ShopifyVariantID]
+	if !ok {
+		slog.WarnContext(ctx, "inventory webhook: variant not found in Shopify; stock unchanged",
+			slog.String("variant_id", variant.ShopifyVariantID))
+		return nil
+	}
 
-	if err := s.productStore.UpsertVariant(ctx, variant); err != nil {
+	if err := s.productStore.UpdateInventoryQuantity(ctx, variant.ShopifyVariantID, total); err != nil {
 		return fmt.Errorf("failed to update variant inventory: %w", err)
 	}
 
 	// Update fulfillment type dynamically only when stock runs out on tracked inventory
-	if payload.Available <= 0 && variant.FulfillmentType == "ship_ready" && variant.InventoryTracked {
+	if total <= 0 && variant.FulfillmentType == "ship_ready" && variant.InventoryTracked {
 		if err := s.productStore.UpdateVariantFulfillmentType(ctx, variant.ShopifyVariantID, "pre_order"); err != nil {
 			slog.WarnContext(ctx, "failed to update fulfillment type to pre_order", slog.Any("err", err))
 		} else {
@@ -787,7 +800,7 @@ func (s *service) HandleInventoryUpdate(ctx context.Context, payload ShopifyInve
 		}
 	}
 
-	slog.InfoContext(ctx, "inventory updated", slog.String("variant_id", variant.ShopifyVariantID), slog.Int("qty", payload.Available))
+	slog.InfoContext(ctx, "inventory updated", slog.String("variant_id", variant.ShopifyVariantID), slog.Int("qty", total), slog.Int("location_available", payload.Available))
 	return nil
 }
 

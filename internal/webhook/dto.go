@@ -58,7 +58,7 @@ type ShopifyCustomer struct {
 
 type ShopifyInventoryLevelWebhook struct {
 	InventoryItemID int64 `json:"inventory_item_id"`
-	Available       int   `json:"available"`
+	Available       int   `json:"available"` // at one location, not the variant's total
 }
 
 type ShopifyFulfillmentWebhook struct {

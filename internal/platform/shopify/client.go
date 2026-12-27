@@ -953,26 +953,20 @@ func (c *clientImpl) GetVariantsInventory(ctx context.Context, variantIDs []stri
 	`
 	vars := map[string]interface{}{"ids": variantIDs}
 
-	resBytes, err := c.QueryAdminGraphQL(ctx, query, vars)
-	if err != nil {
-		return nil, err
+	var data struct {
+		Nodes []struct {
+			ID                string `json:"id"`
+			InventoryQuantity int    `json:"inventoryQuantity"`
+		} `json:"nodes"`
 	}
-
-	var res struct {
-		Data struct {
-			Nodes []struct {
-				ID                string `json:"id"`
-				InventoryQuantity int    `json:"inventoryQuantity"`
-			} `json:"nodes"`
-		} `json:"data"`
-	}
-
-	if err := json.Unmarshal(resBytes, &res); err != nil {
+	// Shopify reports throttling as an error in a 200 response; it must not look like
+	// "no such variant" to callers.
+	if err := c.runAdminGraphQL(ctx, "variants inventory", query, vars, &data); err != nil {
 		return nil, err
 	}
 
 	inventoryMap := make(map[string]int)
-	for _, node := range res.Data.Nodes {
+	for _, node := range data.Nodes {
 		if node.ID != "" {
 			inventoryMap[node.ID] = node.InventoryQuantity
 		}

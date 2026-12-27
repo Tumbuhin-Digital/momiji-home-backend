@@ -181,3 +181,16 @@ func TestGIDNumericID(t *testing.T) {
 		t.Fatal("unexpected LineItemGID output")
 	}
 }
+
+func TestGetVariantsInventoryReportsThrottling(t *testing.T) {
+	client, _ := cannedClient(t, map[string]string{"getVariantsInventory": `{"errors":[{"message":"Throttled"}]}`})
+	if _, err := client.GetVariantsInventory(context.Background(), []string{"gid://shopify/ProductVariant/1"}); err == nil {
+		t.Fatal("expected throttling to be an error, not an empty result")
+	}
+
+	client, _ = cannedClient(t, map[string]string{"getVariantsInventory": `{"data":{"nodes":[{"id":"gid://shopify/ProductVariant/1","inventoryQuantity":10},null]}}`})
+	got, err := client.GetVariantsInventory(context.Background(), []string{"gid://shopify/ProductVariant/1", "gid://shopify/ProductVariant/2"})
+	if err != nil || len(got) != 1 || got["gid://shopify/ProductVariant/1"] != 10 {
+		t.Fatalf("expected one variant with 10, got %v, %v", got, err)
+	}
+}
